@@ -8,11 +8,11 @@ Rummi Q is an original tile rummy game for 2 to 4 players. This is its Go server
 
 ## What works today
 The server is at an early stage.
-- Create a player (`POST /player`) and list players (`GET /players`, debug only).
-- Create a lobby (`POST /lobbies`) and join it (`POST /lobbies/{id}/join`).
-- A game is shuffled and dealt in memory when a second player joins.
+- `POST /api/players`: create a player and get their secret token.
+- `GET /api/players/me`: read the player that owns the token.
+- `GET /api/health`: check that the server is up.
 
-There are no turns over the network, no WebSocket and no `/api` routes yet. The protocol describes the target, not the current routes.
+The [protocol](docs/PROTOCOL.md) has the details. It also describes lobbies, the leaderboard and the WebSocket, which don't exist yet.
 
 ## Build and test
 Needs Go 1.25.4 or later. Tests don't need Redis.
@@ -40,8 +40,7 @@ Redis and the config file are both optional. The server reads `config.yaml` next
 | `RQ_REDIS_PASSWORD` | Redis password | empty |
 | `RQ_REDIS_DB` | Redis database number | `0` |
 
-If `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start. The current routes don't use the store yet, so players and lobbies are lost on restart even with Redis.
-
+If `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start.
 To run the storage tests against a real Redis too:
 
 ```sh

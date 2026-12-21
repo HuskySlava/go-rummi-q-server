@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"go-rummi-q-server/internal/config"
+	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/store"
 	transport "go-rummi-q-server/internal/transport/http"
 )
@@ -27,14 +28,14 @@ func main() {
 		log.Fatalf("Failed loading config: %v", err)
 	}
 
-	// The handlers don't use the store yet; they will receive it here.
-	_, err = openStore(context.Background(), cfg.Redis)
+	st, err := openStore(context.Background(), cfg.Redis)
 	if err != nil {
 		log.Fatalf("Failed opening store: %v", err)
 	}
+	deps := transport.Deps{Players: players.NewService(st)}
 
 	log.Printf("Starting server at %s:%d", cfg.HTTPConfig.ListenHost, cfg.HTTPConfig.ListenPort)
-	err = transport.StartServer(cfg.HTTPConfig)
+	err = transport.StartServer(cfg.HTTPConfig, deps)
 	if err != nil {
 		log.Fatalf("Server start error: %v", err)
 	}

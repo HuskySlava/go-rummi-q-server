@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -105,10 +106,32 @@ func checkRefusedUpgrade(t *testing.T, resp *http.Response, status int, code str
 // ## Hello ##
 
 func TestWSNoHelloInTime(t *testing.T) {
-	s := newWSServer(t, func(d *Deps) { d.HelloTimeout = 50 * time.Millisecond })
+	clock := clocktest.New(testStart)
+	s := newWSServer(t, func(d *Deps) { d.Clock = clock })
 	c := s.open()
+	ctx, cancel := context.WithTimeout(t.Context(), readTimeout)
+	defer cancel()
+	if err := clock.WaitPending(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(5*time.Second - 1)
+	if clock.Pending() != 1 {
+		t.Error("the timeout is less than 5 seconds")
+	}
+	clock.Advance(1)
 	c.wantError(codeUnauthorized, "")
 	c.wantCloseCode(websocket.ClosePolicyViolation)
+}
+
+func TestWSHelloStopsItsTimeout(t *testing.T) {
+	clock := clocktest.New(testStart)
+	s := newWSServer(t, func(d *Deps) { d.Clock = clock })
+	c := s.join("Ada")[0]
+	if got := clock.Pending(); got != 0 {
+		t.Errorf("%d timers left after the hello, want 0", got)
+	}
+	clock.Advance(time.Minute)
+	c.wantQuiet()
 }
 
 func TestWSBadHello(t *testing.T) {
@@ -518,6 +541,17 @@ func TestWSBadMessages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWSBinaryFrame(t *testing.T) {
+	s := newWSServer(t)
+	c := s.join("Ada")[0]
+	message := []byte(`{"type": "ready", "ready": true}`)
+	if err := c.socket.WriteMessage(websocket.BinaryMessage, message); err != nil {
+		t.Fatal(err)
+	}
+	c.wantError(codeBadRequest, "")
+	c.wantQuiet()
 }
 
 func TestWSMessageSize(t *testing.T) {

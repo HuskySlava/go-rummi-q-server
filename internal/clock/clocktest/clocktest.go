@@ -2,6 +2,8 @@
 package clocktest
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -15,6 +17,8 @@ type Fake struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*timer // waiting, in the order they were started
+
+	started chan struct{} // closed and replaced when a timer starts
 }
 
 type timer struct {
@@ -24,7 +28,7 @@ type timer struct {
 }
 
 // New returns a clock that shows start.
-func New(start time.Time) *Fake { return &Fake{now: start} }
+func New(start time.Time) *Fake { return &Fake{now: start, started: make(chan struct{})} }
 
 // Now returns the time of the clock. While a timer's function runs, that is the
 // time the timer was due.
@@ -40,6 +44,8 @@ func (c *Fake) AfterFunc(d time.Duration, f func()) clock.Timer {
 	defer c.mu.Unlock()
 	t := &timer{clock: c, due: c.now.Add(max(d, 0)), f: f}
 	c.timers = append(c.timers, t)
+	close(c.started)
+	c.started = make(chan struct{})
 	return t
 }
 
@@ -62,6 +68,24 @@ func (c *Fake) Pending() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.timers)
+}
+
+// WaitPending returns when at least n timers are waiting. A test needs it before
+// Advance if another goroutine starts the timers. It fails when ctx ends.
+func (c *Fake) WaitPending(ctx context.Context, n int) error {
+	for {
+		c.mu.Lock()
+		pending, started := len(c.timers), c.started
+		c.mu.Unlock()
+		if pending >= n {
+			return nil
+		}
+		select {
+		case <-started:
+		case <-ctx.Done():
+			return fmt.Errorf("%d timers pending, want %d: %w", pending, n, ctx.Err())
+		}
+	}
 }
 
 // Stop implements clock.Timer.

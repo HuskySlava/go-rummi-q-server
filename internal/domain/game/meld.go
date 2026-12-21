@@ -80,15 +80,18 @@ func groupValue(m Meld) (int, bool) {
 		return 0, false
 	}
 
-	seen := make(map[Color]bool, maxGroupLength)
-	for _, t := range m {
+	for i, t := range m {
 		if t.IsJoker() {
 			continue
 		}
-		if t.Number() != number || seen[t.Color()] {
+		if t.Number() != number {
 			return 0, false
 		}
-		seen[t.Color()] = true
+		for _, earlier := range m[:i] { // at most 3, and a joker never matches
+			if earlier.Color() == t.Color() {
+				return 0, false
+			}
+		}
 	}
 	return number * len(m), true
 }

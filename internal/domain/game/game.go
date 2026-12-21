@@ -54,6 +54,7 @@ type Result struct {
 
 // Game is one game between 2 to 4 seats. Use New to make one.
 type Game struct {
+	opts   options
 	seats  []seatState // ascending by seat number
 	table  [][]Tile
 	pool   []Tile
@@ -74,6 +75,11 @@ type seatState struct {
 // The seats are 2 to 4 different seat numbers, in any order. The same seats and
 // an equally seeded r give the same game; r is not kept.
 func New(seats []int, r *rand.Rand) (*Game, error) {
+	return newGame(seats, r, standardOptions())
+}
+
+// newGame is New for a game of any size.
+func newGame(seats []int, r *rand.Rand, opts options) (*Game, error) {
 	if r == nil {
 		return nil, errors.New("start game: no random source")
 	}
@@ -87,14 +93,14 @@ func New(seats []int, r *rand.Rand) (*Game, error) {
 		}
 	}
 
-	pool := NewPool()
+	pool := opts.pool()
 	Shuffle(pool, r)
-	racks, rest, err := Deal(pool, len(order))
+	racks, rest, err := deal(pool, len(order), opts.rackSize)
 	if err != nil {
 		return nil, fmt.Errorf("start game: %w", err)
 	}
 
-	g := &Game{pool: rest, turn: r.IntN(len(order))}
+	g := &Game{opts: opts, pool: rest, turn: r.IntN(len(order))}
 	for i, seat := range order {
 		g.seats = append(g.seats, seatState{seat: seat, rack: racks[i]})
 	}
@@ -126,7 +132,11 @@ func (g *Game) Play(seat int, table [][]Tile) error {
 	}
 
 	g.table = cloneTable(table)
-	s.rack = slices.DeleteFunc(s.rack, func(t Tile) bool { return slices.Contains(played, t) })
+	var gone [poolSize + 1]bool
+	for _, t := range played {
+		gone[t.index] = true
+	}
+	s.rack = slices.DeleteFunc(s.rack, func(t Tile) bool { return gone[t.index] })
 	s.melded = true
 	g.passes = 0
 	g.last = &Move{Seat: seat, Action: ActionPlay, Tiles: played}
@@ -166,6 +176,9 @@ func (g *Game) Timeout() {
 // Table returns a copy of the melds on the table.
 func (g *Game) Table() [][]Tile { return cloneTable(g.table) }
 
+// TableIDs returns the melds on the table as tile ids. It is never nil.
+func (g *Game) TableIDs() [][]string { return convertTable(g.table, Tile.ID) }
+
 // PoolSize returns how many tiles are left to draw.
 func (g *Game) PoolSize() int { return len(g.pool) }
 
@@ -185,6 +198,20 @@ func (g *Game) Rack(seat int) []Tile {
 		return slices.Clone(s.rack)
 	}
 	return nil
+}
+
+// RackIDs returns the seat's rack as tile ids. It is never nil, and empty for an
+// unknown seat. Only the owner may see it.
+func (g *Game) RackIDs(seat int) []string {
+	s := g.find(seat)
+	if s == nil {
+		return []string{}
+	}
+	ids := make([]string, len(s.rack))
+	for i, t := range s.rack {
+		ids[i] = t.id
+	}
+	return ids
 }
 
 // TileCount returns how many tiles the seat has in its rack.
@@ -245,40 +272,46 @@ func (g *Game) find(seat int) *seatState {
 // playedTiles returns the tiles of the wanted table that come from the rack, in
 // table order. It refuses a table that does not add up.
 func (g *Game) playedTiles(rack []Tile, table [][]Tile) ([]Tile, error) {
-	wanted := make(map[Tile]bool)
+	// By tile index. The zero Tile has index 0, and is in no rack.
+	var wanted, old, owned [poolSize + 1]bool
+	count := 0 // of the tiles that are new on the table
 	for _, m := range table {
 		for _, t := range m {
-			if wanted[t] {
+			if wanted[t.index] {
 				return nil, &PlayError{CodeDuplicateTile}
 			}
-			wanted[t] = true
+			wanted[t.index] = true
+			count++
 		}
 	}
 
-	old := make(map[Tile]bool)
 	for _, m := range g.table {
 		for _, t := range m {
-			if !wanted[t] {
+			if !wanted[t.index] {
 				return nil, &PlayError{CodeTableTilesMissing}
 			}
-			old[t] = true
+			old[t.index] = true
+			count--
 		}
 	}
 
-	var played []Tile
+	if count == 0 {
+		return nil, &PlayError{CodeNoTilePlayed}
+	}
+	for _, t := range rack {
+		owned[t.index] = true
+	}
+	played := make([]Tile, 0, count)
 	for _, m := range table {
 		for _, t := range m {
-			if old[t] {
+			if old[t.index] {
 				continue
 			}
-			if !slices.Contains(rack, t) {
+			if !owned[t.index] {
 				return nil, &PlayError{CodeTilesNotOwned}
 			}
 			played = append(played, t)
 		}
-	}
-	if len(played) == 0 {
-		return nil, &PlayError{CodeNoTilePlayed}
 	}
 	return played, nil
 }
@@ -286,24 +319,28 @@ func (g *Game) playedTiles(rack []Tile, table [][]Tile) ([]Tile, error) {
 // checkInitialMeld applies the extra rules for a seat that has not melded. The
 // wanted melds must be valid and hold no tile twice.
 func (g *Game) checkInitialMeld(table [][]Tile) error {
-	// No tile is there twice, so its first tile identifies a meld.
-	added := make(map[Tile][]Tile, len(table))
-	for _, m := range table {
-		added[m[0]] = m
+	// No tile is there twice, so its first tile identifies a meld. This holds the
+	// place of the meld in table plus 1, by the index of that tile.
+	var place [poolSize + 1]int
+	for i, m := range table {
+		place[m[0].index] = i + 1
 	}
 	for _, m := range g.table {
-		if !slices.Equal(added[m[0]], m) {
+		at := &place[m[0].index]
+		if *at == 0 || !slices.Equal(table[*at-1], m) {
 			return &PlayError{CodeInitialMeldTouchesTable}
 		}
-		delete(added, m[0])
+		*at = 0 // what is left at the end is new
 	}
 
 	total := 0
-	for _, m := range added {
-		_, value := Classify(m)
-		total += value
+	for _, m := range table {
+		if place[m[0].index] != 0 {
+			_, value := Classify(m)
+			total += value
+		}
 	}
-	if total < minInitialMeld {
+	if total < g.opts.minInitialMeld {
 		return &PlayError{CodeInitialMeldTooLow}
 	}
 	return nil
@@ -362,8 +399,8 @@ func (g *Game) finish(winner int, reason Reason) {
 	g.result = &Result{Winner: g.seats[winner].seat, Reason: reason, Scores: scores}
 }
 
-// check returns an error unless table, pool and racks together are the 106
-// tiles, each once. It is there for tests.
+// check returns an error unless table, pool and racks together are the tiles of
+// the game, 106 in a standard one, each once. It is there for tests.
 func (g *Game) check() error {
 	all := slices.Concat(g.table...)
 	all = append(all, g.pool...)
@@ -371,19 +408,19 @@ func (g *Game) check() error {
 		all = append(all, s.rack...)
 	}
 
-	seen := make(map[Tile]bool, poolSize)
+	var seen [poolSize + 1]bool
 	for _, t := range all {
-		if known, ok := tilesByID[t.id]; !ok || known != t {
+		if known, ok := tilesByID[t.id]; !ok || known != t || !g.opts.has(t) {
 			return fmt.Errorf("unknown tile %q", t.id)
 		}
-		if seen[t] {
+		if seen[t.index] {
 			return fmt.Errorf("tile %v is there twice", t)
 		}
-		seen[t] = true
+		seen[t.index] = true
 	}
 	// All known and none twice, so the count alone shows that none is missing.
-	if len(all) != poolSize {
-		return fmt.Errorf("got %d tiles, want %d", len(all), poolSize)
+	if want := g.opts.size(); len(all) != want {
+		return fmt.Errorf("got %d tiles, want %d", len(all), want)
 	}
 	return nil
 }
@@ -397,9 +434,24 @@ func rackSum(rack []Tile) int {
 }
 
 func cloneTable(table [][]Tile) [][]Tile {
-	clone := make([][]Tile, len(table))
-	for i, m := range table {
-		clone[i] = slices.Clone(m)
+	return convertTable(table, func(t Tile) Tile { return t })
+}
+
+// convertTable returns the melds with every tile converted. The melds share one
+// array, but none has room to grow into the next.
+func convertTable[T any](table [][]Tile, convert func(Tile) T) [][]T {
+	count := 0
+	for _, m := range table {
+		count += len(m)
 	}
-	return clone
+	all := make([]T, 0, count)
+	melds := make([][]T, len(table))
+	for i, m := range table {
+		start := len(all)
+		for _, t := range m {
+			all = append(all, convert(t))
+		}
+		melds[i] = all[start:len(all):len(all)]
+	}
+	return melds
 }

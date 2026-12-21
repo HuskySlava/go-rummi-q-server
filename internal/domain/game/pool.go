@@ -11,9 +11,50 @@ const (
 	maxPlayers = 4
 	rackSize   = 14
 
-	maxNumber = 13
-	poolSize  = 106
+	colorCount = 4
+	copyCount  = 2
+	jokerCount = 2
+	maxNumber  = 13
+	poolSize   = colorCount*maxNumber*copyCount + jokerCount // 106
 )
+
+// options is the size of a game. Only tests play with other than the standard
+// ones: a tiny game can be explored completely.
+type options struct {
+	colors, numbers, jokers int // the first ones of each are in the game
+	rackSize                int
+	minInitialMeld          int
+}
+
+func standardOptions() options {
+	return options{
+		colors:         colorCount,
+		numbers:        maxNumber,
+		jokers:         jokerCount,
+		rackSize:       rackSize,
+		minInitialMeld: minInitialMeld,
+	}
+}
+
+// pool returns the tiles of the game, in the order of NewPool.
+func (o options) pool() []Tile {
+	return slices.DeleteFunc(NewPool(), func(t Tile) bool { return !o.has(t) })
+}
+
+// has reports whether the tile is in the game. The zero Tile never is.
+func (o options) has(t Tile) bool {
+	if t.index == 0 {
+		return false
+	}
+	at := int(t.index) - 1
+	if t.IsJoker() {
+		return at-(poolSize-jokerCount) < o.jokers
+	}
+	return at/(maxNumber*copyCount) < o.colors && t.Number() <= o.numbers
+}
+
+// size returns how many tiles are in the game.
+func (o options) size() int { return o.colors*o.numbers*copyCount + o.jokers }
 
 // NewPool returns the 106 tiles in a fixed order: by colour, number and copy,
 // then the jokers. Every call returns a new slice.
@@ -29,18 +70,19 @@ func NewPool() []Tile {
 	}
 
 	tiles := make([]Tile, 0, poolSize)
+	add := func(id string, color Color, number int) {
+		tiles = append(tiles, Tile{id: id, color: color, number: uint8(number), index: uint8(len(tiles) + 1)})
+	}
 	for _, c := range colors {
 		for number := 1; number <= maxNumber; number++ {
 			for _, letter := range []string{"a", "b"} {
-				id := fmt.Sprintf("%s%02d%s", c.letter, number, letter)
-				tiles = append(tiles, Tile{id: id, color: c.color, number: number})
+				add(fmt.Sprintf("%s%02d%s", c.letter, number, letter), c.color, number)
 			}
 		}
 	}
-	return append(tiles,
-		Tile{id: "j1", color: ColorJoker},
-		Tile{id: "j2", color: ColorJoker},
-	)
+	add("j1", ColorJoker, 0)
+	add("j2", ColorJoker, 0)
+	return tiles
 }
 
 // Shuffle shuffles tiles in place. The caller brings the random source, so a
@@ -55,6 +97,11 @@ func Shuffle(tiles []Tile, r *rand.Rand) {
 // returns the racks in player order and the tiles that are left. The pool is
 // not changed, and the results share no memory with it or with each other.
 func Deal(pool []Tile, players int) (racks [][]Tile, rest []Tile, err error) {
+	return deal(pool, players, rackSize)
+}
+
+// deal is Deal with racks of any size.
+func deal(pool []Tile, players, rackSize int) (racks [][]Tile, rest []Tile, err error) {
 	if players < minPlayers || players > maxPlayers {
 		return nil, nil, fmt.Errorf("cannot deal to %d players, need %d to %d", players, minPlayers, maxPlayers)
 	}

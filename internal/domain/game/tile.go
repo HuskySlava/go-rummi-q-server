@@ -31,7 +31,8 @@ var tilesByID = indexTiles(NewPool())
 type Tile struct {
 	id     string
 	color  Color
-	number int
+	number uint8
+	index  uint8 // place in NewPool plus 1, so an array can replace a map
 }
 
 // ParseTile returns the tile with the given id. It is the only way to get a
@@ -55,7 +56,7 @@ func (t Tile) String() string { return t.id }
 func (t Tile) Color() Color { return t.color }
 
 // Number returns the tile's number, 0 for a joker.
-func (t Tile) Number() int { return t.number }
+func (t Tile) Number() int { return int(t.number) }
 
 // IsJoker reports whether the tile is a joker.
 func (t Tile) IsJoker() bool { return t.color == ColorJoker }
@@ -65,7 +66,7 @@ func (t Tile) Points() int {
 	if t.IsJoker() {
 		return jokerPoints
 	}
-	return t.number
+	return t.Number()
 }
 
 // MarshalJSON encodes the tile as its id.

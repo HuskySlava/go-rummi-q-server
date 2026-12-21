@@ -6,6 +6,7 @@ Rummi Q is an original tile rummy game for 2 to 4 players. This is its Go server
 - [Rules](docs/RULES.md): how the game is played.
 - [Protocol](docs/PROTOCOL.md): the HTTP and WebSocket contract with the client.
 - [Security](docs/SECURITY.md): what the server protects against, what it doesn't, and how to report a problem.
+- [Performance](docs/PERFORMANCE.md): what the hot paths cost, and how to measure them.
 
 ## What works today
 The server is at an early stage.
@@ -31,6 +32,14 @@ go vet ./...
 go build ./...
 go test -race ./...
 ```
+
+The tests also run the seeds of the fuzz tests. To look for new inputs, run one fuzz test at a time:
+
+```sh
+go test -run '^$' -fuzz '^FuzzPlay$' -fuzztime 60s ./internal/domain/game
+```
+
+The others are `FuzzParseTile` and `FuzzClassify` in the same package, and `FuzzClientMessage` in `./internal/transport/http`.
 
 ## Run
 From the repo root:

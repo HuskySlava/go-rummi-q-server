@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"go-rummi-q-server/internal/config"
+	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/store"
 	transport "go-rummi-q-server/internal/transport/http"
@@ -32,7 +34,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed opening store: %v", err)
 	}
-	deps := transport.Deps{Players: players.NewService(st)}
+	deps := transport.Deps{
+		Players: players.NewService(st),
+		Lobbies: lobbies.NewManager(time.Now, rand.Reader),
+	}
 
 	log.Printf("Starting server at %s:%d", cfg.HTTPConfig.ListenHost, cfg.HTTPConfig.ListenPort)
 	err = transport.StartServer(cfg.HTTPConfig, deps)

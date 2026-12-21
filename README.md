@@ -13,9 +13,10 @@ The server is at an early stage.
 - `POST /api/lobbies`: open a lobby and get its code. Needs the token.
 - `GET /api/lobbies/{code}`: read a lobby's status and how many seats are taken.
 - `GET /api/lobbies/{code}/ws`: the WebSocket to join a lobby and play. The token goes in the first message.
+- `GET /api/leaderboard`: read the 50 best players of all finished games.
 - `GET /api/health`: check that the server is up.
 
-The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard, which doesn't exist yet.
+The [protocol](docs/PROTOCOL.md) has the details.
 
 Bots play on their own, so one person can have a full game.
 

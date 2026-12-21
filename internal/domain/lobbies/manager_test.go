@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"go-rummi-q-server/internal/store"
 )
 
 func TestCreateAndGet(t *testing.T) {
@@ -57,7 +59,7 @@ func TestCreateCodes(t *testing.T) {
 		[]byte{255, 248, 247, 31, 30, 0},
 		[]byte{1, 2, 3, 4, 5, 6},
 	)
-	m := NewManager(newClock(), bytes.NewReader(script), ThinkTime{})
+	m := NewManager(newClock(), bytes.NewReader(script), ThinkTime{}, store.NewMemory())
 	for _, want := range []string{"ABCDEF", "9A9ABC"} {
 		l, err := m.Create(0)
 		if err != nil {
@@ -84,7 +86,7 @@ func (zeroReader) Read(p []byte) (int, error) {
 }
 
 func TestCreateGivesUp(t *testing.T) {
-	m := NewManager(newClock(), zeroReader{}, ThinkTime{})
+	m := NewManager(newClock(), zeroReader{}, ThinkTime{}, store.NewMemory())
 	if _, err := m.Create(0); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,7 @@ func TestRemove(t *testing.T) {
 }
 
 func TestClosedLobbyLeavesANewerOneAlone(t *testing.T) {
-	m := NewManager(newClock(), zeroReader{}, ThinkTime{}) // every code is the same
+	m := NewManager(newClock(), zeroReader{}, ThinkTime{}, store.NewMemory()) // every code is the same
 	old := newLobby(t, m, 0, 1)
 	m.Remove(old.Code())
 	newer := newLobby(t, m, 0, 1)

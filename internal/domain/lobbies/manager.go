@@ -48,8 +48,9 @@ func (t ThinkTime) pick(r *rand.Rand) time.Duration {
 
 // Manager creates lobbies and finds them by code. It is safe for concurrent use.
 type Manager struct {
-	clock clock.Clock
-	think ThinkTime
+	clock   clock.Clock
+	think   ThinkTime
+	results ResultStore
 
 	randomMu sync.Mutex // guards random
 	random   io.Reader
@@ -61,9 +62,10 @@ type Manager struct {
 
 // NewManager returns a Manager without lobbies. Lobby codes and shuffles come
 // from random, so it must be crypto/rand outside of tests. It needs no locking
-// of its own. Bots wait for a time in the range of think before they move.
-func NewManager(c clock.Clock, random io.Reader, think ThinkTime) *Manager {
-	return &Manager{clock: c, random: random, think: think, lobbies: make(map[string]*Lobby)}
+// of its own. Bots wait for a time in the range of think before they move. The
+// outcome of every finished game goes to results.
+func NewManager(c clock.Clock, random io.Reader, think ThinkTime, results ResultStore) *Manager {
+	return &Manager{clock: c, random: random, think: think, results: results, lobbies: make(map[string]*Lobby)}
 }
 
 // SetNotify sets the function to call after every change that a lobby's timer
@@ -97,6 +99,7 @@ func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
 			onTimed:     m.timed,
 			think:       m.think,
 			move:        bot.Move,
+			results:     m.results,
 			status:      StatusWaiting,
 			host:        noSeat,
 			idleSince:   m.clock.Now(),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -127,15 +128,25 @@ func (s *Redis) AddResult(ctx context.Context, r Result) error {
 	return nil
 }
 
-// Top implements Store. A result added between its two reads can make the
-// numbers slightly newer than the order.
+// Top implements Store. The sorted set knows no names, so everyone who ties with
+// place n is read too, and the order is made here. The numbers and their order
+// always match, but a result added between the reads can change who is included,
+// or leave one place too few.
 func (s *Redis) Top(ctx context.Context, n int) ([]Standing, error) {
-	// Without this, n = 0 would ask for the range 0 to -1, which is everyone.
+	// Without this, n = 0 would ask for the rank of place -1, which is the last.
 	if n <= 0 {
 		return []Standing{}, nil
 	}
 
-	ids, err := s.client.ZRevRange(ctx, s.leaderboardKey(), 0, int64(n)-1).Result()
+	last, err := s.client.ZRevRangeWithScores(ctx, s.leaderboardKey(), int64(n)-1, int64(n)-1).Result()
+	if err != nil {
+		return nil, fmt.Errorf("store: top: %w", err)
+	}
+	lowest := "-inf" // fewer than n players: take them all
+	if len(last) > 0 {
+		lowest = strconv.FormatFloat(last[0].Score, 'f', -1, 64)
+	}
+	ids, err := s.client.ZRevRangeByScore(ctx, s.leaderboardKey(), &redis.ZRangeBy{Min: lowest, Max: "+inf"}).Result()
 	if err != nil {
 		return nil, fmt.Errorf("store: top: %w", err)
 	}
@@ -161,7 +172,8 @@ func (s *Redis) Top(ctx context.Context, n int) ([]Standing, error) {
 			return nil, err
 		}
 	}
-	return top, nil
+	slices.SortFunc(top, compareStandings)
+	return top[:min(n, len(top))], nil
 }
 
 func parseStanding(id string, fields map[string]string) (Standing, error) {

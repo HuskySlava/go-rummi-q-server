@@ -9,6 +9,7 @@ import (
 	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/domain/bot"
 	"go-rummi-q-server/internal/domain/game"
+	"go-rummi-q-server/internal/store"
 )
 
 const (
@@ -59,6 +60,7 @@ type Lobby struct {
 	onTimed     func(*Lobby) // called without mu after a change made by the timer
 	think       ThinkTime
 	move        func(bot.View, *rand.Rand) bot.Action // bot.Move outside of tests
+	results     ResultStore                           // never called with mu held
 
 	mu            sync.Mutex // guards everything below
 	status        Status
@@ -72,6 +74,7 @@ type Lobby struct {
 	timer         clock.Timer     // for the next event; nil if there is none
 	version       int             // only raised by changed
 	closed        bool            // for good, and removed from the manager
+	pending       []store.Result  // of finished games, until ReportResults
 }
 
 // seat is a taken seat.
@@ -281,14 +284,16 @@ func (l *Lobby) Rematch(by int) error {
 	return l.newGame()
 }
 
-// Play replaces the table with the one the seat wants, given as tile ids.
+// Play replaces the table with the one the seat wants, given as tile ids. It may
+// end the game: see ReportResults.
 func (l *Lobby) Play(seat int, table [][]string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.play(seat, table)
 }
 
-// Draw takes a tile for the seat, or passes when the pool is empty.
+// Draw takes a tile for the seat, or passes when the pool is empty. It may end
+// the game: see ReportResults.
 func (l *Lobby) Draw(seat int) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -437,8 +442,10 @@ func (l *Lobby) startTurn() {
 // moved updates the lobby after an accepted move or a timeout.
 func (l *Lobby) moved() {
 	l.startTurn()
-	if _, over := l.game.Result(); over {
+	if result, over := l.game.Result(); over {
 		l.status = StatusFinished
+		// Added, not replaced: a quick rematch may end before the last report.
+		l.pending = append(l.pending, l.humanResults(result)...)
 	}
 	l.changed()
 }

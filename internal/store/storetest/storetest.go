@@ -167,11 +167,13 @@ func testResultsAddUp(t *testing.T, s store.Store) {
 
 func testTopOrder(t *testing.T, s store.Store) {
 	add(t, s,
-		// Same score and wins as p_c: the higher ID comes first.
-		store.Result{PlayerID: "p_b", PlayerName: "B", Score: 10},
-		store.Result{PlayerID: "p_c", PlayerName: "C", Score: 10},
+		// Same score and wins: by name, and then the lower ID comes first.
+		store.Result{PlayerID: "p_b", PlayerName: "Linus", Score: 10},
+		store.Result{PlayerID: "p_h", PlayerName: "Grace", Score: 10},
+		store.Result{PlayerID: "p_g", PlayerName: "Grace", Score: 10},
+		store.Result{PlayerID: "p_c", PlayerName: "Ada", Score: 10},
 		// Same score, more wins.
-		store.Result{PlayerID: "p_a", PlayerName: "A", Won: true, Score: 10},
+		store.Result{PlayerID: "p_a", PlayerName: "Zoe", Won: true, Score: 10},
 		// Many wins never beat a higher score, also below zero.
 		store.Result{PlayerID: "p_e", PlayerName: "E", Won: true, Score: -3},
 		store.Result{PlayerID: "p_e", PlayerName: "E", Won: true, Score: -3},
@@ -180,15 +182,19 @@ func testTopOrder(t *testing.T, s store.Store) {
 	)
 	want := []store.Standing{
 		{PlayerID: "p_d", PlayerName: "D", Games: 1, Score: 11},
-		{PlayerID: "p_a", PlayerName: "A", Games: 1, Wins: 1, Score: 10},
-		{PlayerID: "p_c", PlayerName: "C", Games: 1, Score: 10},
-		{PlayerID: "p_b", PlayerName: "B", Games: 1, Score: 10},
+		{PlayerID: "p_a", PlayerName: "Zoe", Games: 1, Wins: 1, Score: 10},
+		{PlayerID: "p_c", PlayerName: "Ada", Games: 1, Score: 10},
+		{PlayerID: "p_g", PlayerName: "Grace", Games: 1, Score: 10},
+		{PlayerID: "p_h", PlayerName: "Grace", Games: 1, Score: 10},
+		{PlayerID: "p_b", PlayerName: "Linus", Games: 1, Score: 10},
 		{PlayerID: "p_f", PlayerName: "F", Games: 1, Score: -5},
 		{PlayerID: "p_e", PlayerName: "E", Games: 2, Wins: 2, Score: -6},
 	}
-	wantTop(t, s, len(want), want...)
+	// Some of these cut through the tie: the first names stay.
+	for n := 1; n <= len(want); n++ {
+		wantTop(t, s, n, want[:n]...)
+	}
 	wantTop(t, s, 100, want...)
-	wantTop(t, s, 2, want[:2]...)
 	wantTop(t, s, 0)
 	wantTop(t, s, -1)
 }

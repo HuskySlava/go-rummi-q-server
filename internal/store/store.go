@@ -3,6 +3,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,8 +26,9 @@ type Store interface {
 	PlayerByID(ctx context.Context, id string) (Player, error)
 	// AddResult adds one finished game to the player's standing.
 	AddResult(ctx context.Context, r Result) error
-	// Top returns up to n standings, ordered by score, then wins, then player
-	// ID, all descending. It is empty if n is not positive.
+	// Top returns up to n standings: the highest score first, then the most
+	// wins, then by name and player ID, both ascending. It is empty if n is not
+	// positive.
 	Top(ctx context.Context, n int) ([]Standing, error)
 }
 
@@ -53,6 +55,16 @@ type Standing struct {
 	Games      int
 	Wins       int
 	Score      int
+}
+
+// compareStandings sorts standings in the order of Top.
+func compareStandings(a, b Standing) int {
+	return cmp.Or(
+		cmp.Compare(b.Score, a.Score),
+		cmp.Compare(b.Wins, a.Wins),
+		cmp.Compare(a.PlayerName, b.PlayerName),
+		cmp.Compare(a.PlayerID, b.PlayerID),
+	)
 }
 
 // HashToken returns the SHA-256 of the token as lowercase hex.

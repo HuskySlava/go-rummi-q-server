@@ -13,6 +13,8 @@ import (
 type Deps struct {
 	Players *players.Service
 	Lobbies *lobbies.Manager
+	// Leaderboard has the results that the lobbies report.
+	Leaderboard Leaderboard
 
 	// AllowedOrigins are the web pages that may open a WebSocket.
 	AllowedOrigins []string
@@ -36,6 +38,7 @@ func NewRouter(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/lobbies", auth(deps.Players, createLobby(deps.Lobbies)))
 	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(deps.Lobbies))
 	mux.Handle("GET /api/lobbies/{code}/ws", ws)
+	mux.HandleFunc("GET /api/leaderboard", leaderboard(deps.Leaderboard))
 
 	// Without this, the mux answers unknown paths and methods in plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

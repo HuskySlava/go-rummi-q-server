@@ -12,6 +12,9 @@
 // Bots: the timer also makes their moves, after a short time to think. A bot sees
 // what a human in its seat would, and its move goes through the same checks.
 //
+// Results: the end of a game leaves a result per human in the Lobby. They go to
+// the store later, without any lock and after the players know the new state.
+//
 // Lobby.View is the only way out for a human's rack, and it gives a seat only its
 // own.
 package lobbies

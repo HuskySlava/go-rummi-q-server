@@ -112,9 +112,19 @@ func (r *room) join(p lobbies.Player, c *wsConn) (int, error) {
 	return seat, nil
 }
 
-// act runs one change of the lobby for the seat. A stale connection must not
-// act, because the seat may have a new owner.
+// act runs one change of the lobby for the seat. If that ends the game, it also
+// reports the results: after the step, so that a slow store holds up only c.
 func (r *room) act(seat int, c *wsConn, change func() error) error {
+	if err := r.change(seat, c, change); err != nil {
+		return err
+	}
+	r.lobby.ReportResults()
+	return nil
+}
+
+// change does the step of act. A stale connection must not act, because the seat
+// may have a new owner.
+func (r *room) change(seat int, c *wsConn, change func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.conns[seat] != c {

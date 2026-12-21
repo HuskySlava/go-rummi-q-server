@@ -21,8 +21,13 @@ import (
 var testStart = time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
 
 func newTimedLobbies() (*lobbies.Manager, *clocktest.Fake) {
+	return newReportingLobbies(store.NewMemory())
+}
+
+// newReportingLobbies returns a manager that reports to results.
+func newReportingLobbies(results lobbies.ResultStore) (*lobbies.Manager, *clocktest.Fake) {
 	c := clocktest.New(testStart)
-	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}), c
+	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}, results), c
 }
 
 func newTestLobbies() *lobbies.Manager {
@@ -95,7 +100,8 @@ func TestCreateLobbyUnauthorized(t *testing.T) {
 
 func TestCreateLobbyFails(t *testing.T) {
 	broken := iotest.ErrReader(errors.New("secret cause"))
-	h, token := newLobbyRouter(t, lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}))
+	manager := lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}, store.NewMemory())
+	h, token := newLobbyRouter(t, manager)
 	w := postLobby(h, token, `{}`)
 	checkError(t, w, http.StatusInternalServerError, codeInternal)
 	if strings.Contains(w.Body.String(), "secret") {

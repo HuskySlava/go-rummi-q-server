@@ -264,7 +264,7 @@ func TestNotFound(t *testing.T) {
 	}
 }
 
-// failingStore fails for players. Other methods panic.
+// failingStore fails for players and the leaderboard. Other methods panic.
 type failingStore struct {
 	store.Store
 }
@@ -276,6 +276,8 @@ func (failingStore) PutPlayer(context.Context, store.Player) error { return errS
 func (failingStore) PlayerByToken(context.Context, string) (store.Player, error) {
 	return store.Player{}, errStore
 }
+
+func (failingStore) Top(context.Context, int) ([]store.Standing, error) { return nil, errStore }
 
 func TestStoreFails(t *testing.T) {
 	h := NewRouter(Deps{Players: players.NewService(failingStore{}), Lobbies: newTestLobbies()})

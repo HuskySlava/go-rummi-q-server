@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-rummi-q-server/internal/clock/clocktest"
+	"go-rummi-q-server/internal/store"
 )
 
 // newClock is not in UTC, so that a missing conversion shows.
@@ -25,7 +26,7 @@ func newTestManager() (*Manager, *clocktest.Fake) {
 
 func newThinkingManager(think ThinkTime) (*Manager, *clocktest.Fake) {
 	c := newClock()
-	return NewManager(c, rand.NewChaCha8([32]byte{1}), think), c
+	return NewManager(c, rand.NewChaCha8([32]byte{1}), think, store.NewMemory()), c
 }
 
 func player(i int) Player {
@@ -342,7 +343,7 @@ func TestStart(t *testing.T) {
 
 func TestStartWithoutRandom(t *testing.T) {
 	// Enough for the code, not for the seed of the game.
-	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)), ThinkTime{})
+	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)), ThinkTime{}, store.NewMemory())
 	l := newLobby(t, m, 60, 2)
 	readyAll(t, l)
 	checkUnchanged(t, l, func() {

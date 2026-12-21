@@ -10,6 +10,7 @@ import (
 	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/game"
 	"go-rummi-q-server/internal/gametest"
+	"go-rummi-q-server/internal/store"
 )
 
 // timed is a lobby on its own, with the clock it runs on.
@@ -559,7 +560,7 @@ func TestReconnectCancelsTheRemoval(t *testing.T) {
 
 func TestRefusedCodeLeavesNoTimer(t *testing.T) {
 	c := newClock()
-	m := NewManager(c, zeroReader{}, ThinkTime{}) // every code is the same
+	m := NewManager(c, zeroReader{}, ThinkTime{}, store.NewMemory()) // every code is the same
 	if _, err := m.Create(0); err != nil {
 		t.Fatal(err)
 	}

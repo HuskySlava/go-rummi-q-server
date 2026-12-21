@@ -135,11 +135,12 @@ func (l *Lobby) onTimer(version int, e event) {
 	if !l.apply(version, e) {
 		return
 	}
-	// Both take other locks, so ours must be released by now.
+	// These take other locks or wait, so ours must be released by now.
 	if e.kind == eventRemove {
 		l.onClosed(l)
 	}
 	l.onTimed(l)
+	l.ReportResults() // last, because the store may be slow
 }
 
 // apply makes the event happen. It reports false if the lobby has changed since

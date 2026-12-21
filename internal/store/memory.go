@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -96,12 +95,6 @@ func (m *Memory) Top(_ context.Context, n int) ([]Standing, error) {
 	}
 	m.mu.RUnlock()
 
-	slices.SortFunc(all, func(a, b Standing) int {
-		return cmp.Or(
-			cmp.Compare(b.Score, a.Score),
-			cmp.Compare(b.Wins, a.Wins),
-			cmp.Compare(b.PlayerID, a.PlayerID),
-		)
-	})
+	slices.SortFunc(all, compareStandings)
 	return all[:min(n, len(all))], nil
 }

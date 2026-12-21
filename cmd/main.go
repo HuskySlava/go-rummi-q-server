@@ -1,21 +1,36 @@
+// Command cmd runs the Rummi Q server.
 package main
 
 import (
-	"go-rummi-q-server/internal/config"
-	"go-rummi-q-server/internal/redis"
-	transport "go-rummi-q-server/internal/transport/http"
+	"context"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"go-rummi-q-server/internal/config"
+	"go-rummi-q-server/internal/store"
+	transport "go-rummi-q-server/internal/transport/http"
+)
+
+const (
+	configFile       = "config.yaml"
+	redisPingTimeout = 5 * time.Second
 )
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := config.Load(configPath(), os.Getenv)
 	if err != nil {
 		log.Fatalf("Failed loading config: %v", err)
 	}
 
-	err = redis.Init()
+	// The handlers don't use the store yet; they will receive it here.
+	_, err = openStore(context.Background(), cfg.Redis)
 	if err != nil {
-		log.Fatalf("Failed loading initializing redis: %v", err)
+		log.Fatalf("Failed opening store: %v", err)
 	}
 
 	log.Printf("Starting server at %s:%d", cfg.HTTPConfig.ListenHost, cfg.HTTPConfig.ListenPort)
@@ -23,5 +38,39 @@ func main() {
 	if err != nil {
 		log.Fatalf("Server start error: %v", err)
 	}
+}
 
+// configPath prefers the file next to the binary. The working directory is for
+// development with "go run".
+func configPath() string {
+	if exe, err := os.Executable(); err == nil {
+		path := filepath.Join(filepath.Dir(exe), configFile)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return configFile
+}
+
+// openStore returns a Redis store if an address is set, and a memory store
+// otherwise. It fails if Redis can't be reached.
+func openStore(ctx context.Context, cfg config.RedisConfig) (store.Store, error) {
+	if cfg.Addr == "" {
+		log.Print("RQ_REDIS_ADDR is not set: data is kept in memory and lost on restart")
+		return store.NewMemory(), nil
+	}
+
+	client := redis.NewClient(&redis.Options{
+		Addr:     cfg.Addr,
+		Password: cfg.Password,
+		DB:       cfg.DB,
+	})
+
+	ctx, cancel := context.WithTimeout(ctx, redisPingTimeout)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("connect to redis at %s: %w", cfg.Addr, err)
+	}
+	return store.NewRedis(client), nil
 }

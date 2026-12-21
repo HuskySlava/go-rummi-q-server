@@ -1,0 +1,117 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const fullFile = `http_config:
+  listen_host: "127.0.0.1"
+  listen_port: 4000
+  timeout: 10
+`
+
+// writeFile returns the path of a config file with the content.
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func getenv(env map[string]string) func(string) string {
+	return func(key string) string { return env[key] }
+}
+
+func TestLoad(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "config.yaml")
+
+	tests := []struct {
+		name string
+		path string
+		env  map[string]string
+		want Config
+	}{
+		{
+			name: "missing file gives defaults",
+			path: missing,
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30}},
+		},
+		{
+			name: "empty file gives defaults",
+			path: writeFile(t, ""),
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30}},
+		},
+		{
+			name: "full file",
+			path: writeFile(t, fullFile),
+			want: Config{HTTPConfig: HTTPConfig{ListenHost: "127.0.0.1", ListenPort: 4000, Timeout: 10}},
+		},
+		{
+			name: "partial file keeps the other defaults",
+			path: writeFile(t, "http_config:\n  listen_port: 4000\n"),
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 4000, Timeout: 30}},
+		},
+		{
+			name: "environment wins over the file",
+			path: writeFile(t, fullFile),
+			env: map[string]string{
+				"RQ_LISTEN_HOST":    "0.0.0.0",
+				"RQ_LISTEN_PORT":    "5000",
+				"RQ_REDIS_ADDR":     "redis.test:6379",
+				"RQ_REDIS_PASSWORD": "test-password",
+				"RQ_REDIS_DB":       "2",
+			},
+			want: Config{
+				HTTPConfig: HTTPConfig{ListenHost: "0.0.0.0", ListenPort: 5000, Timeout: 10},
+				Redis:      RedisConfig{Addr: "redis.test:6379", Password: "test-password", DB: 2},
+			},
+		},
+		{
+			name: "environment without a file",
+			path: missing,
+			env:  map[string]string{"RQ_LISTEN_PORT": "5000"},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 5000, Timeout: 30}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Load(tt.path, getenv(tt.env))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if *got != tt.want {
+				t.Errorf("Load = %+v, want %+v", *got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		env  map[string]string
+		want string // part of the error
+	}{
+		{"unreadable file", t.TempDir(), nil, "read config"},
+		{"bad YAML", writeFile(t, "http_config: ["), nil, "parse config"},
+		{"port in file out of range", writeFile(t, "http_config:\n  listen_port: 0\n"), nil, "listen_port"},
+		{"port not a number", writeFile(t, ""), map[string]string{"RQ_LISTEN_PORT": "http"}, "RQ_LISTEN_PORT"},
+		{"port out of range", writeFile(t, ""), map[string]string{"RQ_LISTEN_PORT": "65536"}, "RQ_LISTEN_PORT"},
+		{"db not a number", writeFile(t, ""), map[string]string{"RQ_REDIS_DB": "one"}, "RQ_REDIS_DB"},
+		{"db negative", writeFile(t, ""), map[string]string{"RQ_REDIS_DB": "-1"}, "RQ_REDIS_DB"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(tt.path, getenv(tt.env))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Load error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}

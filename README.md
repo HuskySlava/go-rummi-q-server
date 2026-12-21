@@ -1,5 +1,7 @@
 # Rummi Q server
 
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+
 Rummi Q is an original tile rummy game for 2 to 4 players. This is its Go server. It is not affiliated with any other product.
 
 ## Docs
@@ -42,6 +44,8 @@ go test -run '^$' -fuzz '^FuzzPlay$' -fuzztime 60s ./internal/domain/game
 The others are `FuzzParseTile` and `FuzzClassify` in the same package, and `FuzzClientMessage` in `./internal/transport/http`.
 
 `make vet`, `make build` and `make test` do the same, and `make build` puts the binary in `bin/`.
+
+CI checks formatting, vet, build, race tests, the Docker image and the compose file on every pull request and push to `main`, and also runs each fuzz test for 20 seconds on pushes to `main`.
 
 ## Run with Docker
 Needs Docker with BuildKit and Compose v2. From the repo root:

@@ -7,28 +7,22 @@ import (
 	"testing"
 	"time"
 
-	"go-rummi-q-server/internal/domain/game"
+	"go-rummi-q-server/internal/gametest"
 	"go-rummi-q-server/internal/protocoltest"
 )
 
-const (
-	protocolPath = "../../../docs/PROTOCOL.md"
-
-	// maxMoves is far above what a game needs.
-	maxMoves = 1000
-)
+const protocolPath = "../../../docs/PROTOCOL.md"
 
 // playToEnd plays the game with what each player sees in their own view. It
 // calls afterMove after every move and returns the number of plays.
 func playToEnd(t *testing.T, l *Lobby, afterMove func()) int {
 	t.Helper()
 	plays := 0
-	for range maxMoves {
+	for range gametest.MaxMoves {
 		seat := l.View(0).Game.TurnSeat
 		view := l.View(seat)
-		melds, value := findMelds(t, view.You.Rack)
-		if len(melds) > 0 && (view.You.Melded || value >= 30) {
-			must(t, l.Play(seat, append(view.Game.Table, melds...)))
+		if table, ok := gametest.NextPlay(t, view.You.Rack, view.Game.Table, view.You.Melded); ok {
+			must(t, l.Play(seat, table))
 			plays++
 		} else {
 			must(t, l.Draw(seat))
@@ -38,63 +32,8 @@ func playToEnd(t *testing.T, l *Lobby, afterMove func()) int {
 			return plays
 		}
 	}
-	t.Fatalf("no end after %d moves", maxMoves)
+	t.Fatalf("no end after %d moves", gametest.MaxMoves)
 	return 0
-}
-
-// findMelds returns groups and runs without jokers that can be laid from the
-// rack together, and their total value. It misses some.
-func findMelds(t *testing.T, rack []string) (melds [][]string, value int) {
-	t.Helper()
-	type face struct {
-		color  game.Color
-		number int
-	}
-	colors := []game.Color{game.ColorRed, game.ColorBlue, game.ColorBlack, game.ColorPurple}
-	have := make(map[face]string)
-	for _, id := range rack {
-		tile, err := game.ParseTile(id)
-		if err != nil {
-			t.Fatalf("tile %q in a rack: %v", id, err)
-		}
-		if !tile.IsJoker() {
-			have[face{tile.Color(), tile.Number()}] = id
-		}
-	}
-	take := func(faces []face) {
-		if len(faces) < 3 {
-			return
-		}
-		var meld []string
-		for _, f := range faces {
-			meld = append(meld, have[f])
-			value += f.number
-			delete(have, f)
-		}
-		melds = append(melds, meld)
-	}
-
-	for number := 1; number <= 13; number++ {
-		var group []face
-		for _, color := range colors {
-			if f := (face{color, number}); have[f] != "" {
-				group = append(group, f)
-			}
-		}
-		take(group)
-	}
-	for _, color := range colors {
-		var run []face
-		for number := 1; number <= 14; number++ { // 14 is never there and ends the run
-			if f := (face{color, number}); have[f] != "" {
-				run = append(run, f)
-				continue
-			}
-			take(run)
-			run = nil
-		}
-	}
-	return melds, value
 }
 
 func marshal(t *testing.T, v any) []byte {

@@ -35,8 +35,9 @@ func main() {
 		log.Fatalf("Failed opening store: %v", err)
 	}
 	deps := transport.Deps{
-		Players: players.NewService(st),
-		Lobbies: lobbies.NewManager(time.Now, rand.Reader),
+		Players:        players.NewService(st),
+		Lobbies:        lobbies.NewManager(time.Now, rand.Reader),
+		AllowedOrigins: cfg.HTTPConfig.AllowedOrigins,
 	}
 
 	log.Printf("Starting server at %s:%d", cfg.HTTPConfig.ListenHost, cfg.HTTPConfig.ListenPort)

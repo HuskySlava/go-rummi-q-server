@@ -103,15 +103,16 @@ func TestRemove(t *testing.T) {
 
 	_, joinErr := l.Join(player(0))
 	for name, err := range map[string]error{
-		"Join":      joinErr,
-		"Leave":     l.Leave(0),
-		"SetReady":  l.SetReady(0, true),
-		"AddBot":    l.AddBot(0),
-		"RemoveBot": l.RemoveBot(0, 1),
-		"Start":     l.Start(0),
-		"Play":      l.Play(0, nil),
-		"Draw":      l.Draw(0),
-		"Rematch":   l.Rematch(0),
+		"Join":         joinErr,
+		"Leave":        l.Leave(0),
+		"SetConnected": l.SetConnected(0, true),
+		"SetReady":     l.SetReady(0, true),
+		"AddBot":       l.AddBot(0),
+		"RemoveBot":    l.RemoveBot(0, 1),
+		"Start":        l.Start(0),
+		"Play":         l.Play(0, nil),
+		"Draw":         l.Draw(0),
+		"Rematch":      l.Rematch(0),
 	} {
 		t.Run(name, func(t *testing.T) { checkRefused(t, err, CodeNotFound, "") })
 	}

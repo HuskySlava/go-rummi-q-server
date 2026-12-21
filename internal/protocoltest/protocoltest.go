@@ -36,6 +36,18 @@ func Example(t testing.TB, path, name string) []byte {
 // null matches only null.
 func SameShape(t testing.TB, want, got []byte) {
 	t.Helper()
+	compare(t, want, got, false)
+}
+
+// SameKeys is like SameShape, but a null on either side matches anything. It is
+// for messages with fields that may be null, such as the state's last move.
+func SameKeys(t testing.TB, want, got []byte) {
+	t.Helper()
+	compare(t, want, got, true)
+}
+
+func compare(t testing.TB, want, got []byte, nullMatchesAll bool) {
+	t.Helper()
 	var w, g any
 	if err := json.Unmarshal(want, &w); err != nil {
 		t.Fatalf("want is not valid JSON: %v", err)
@@ -43,13 +55,16 @@ func SameShape(t testing.TB, want, got []byte) {
 	if err := json.Unmarshal(got, &g); err != nil {
 		t.Fatalf("got is not valid JSON: %v", err)
 	}
-	for _, d := range diff("$", w, g) {
+	for _, d := range diff("$", w, g, nullMatchesAll) {
 		t.Error(d)
 	}
 }
 
 // diff describes every difference in shape, with the path to it.
-func diff(path string, want, got any) []string {
+func diff(path string, want, got any, nullMatchesAll bool) []string {
+	if nullMatchesAll && (want == nil || got == nil) {
+		return nil
+	}
 	if kind(want) != kind(got) {
 		return []string{fmt.Sprintf("%s: got %s, want %s", path, kind(got), kind(want))}
 	}
@@ -64,7 +79,7 @@ func diff(path string, want, got any) []string {
 				diffs = append(diffs, fmt.Sprintf("%s: key %q is missing", path, key))
 				continue
 			}
-			diffs = append(diffs, diff(path+"."+key, want[key], value)...)
+			diffs = append(diffs, diff(path+"."+key, want[key], value, nullMatchesAll)...)
 		}
 		for _, key := range slices.Sorted(maps.Keys(got)) {
 			if _, ok := want[key]; !ok {
@@ -76,7 +91,7 @@ func diff(path string, want, got any) []string {
 			return nil
 		}
 		for i, value := range got.([]any) {
-			diffs = append(diffs, diff(fmt.Sprintf("%s[%d]", path, i), want[0], value)...)
+			diffs = append(diffs, diff(fmt.Sprintf("%s[%d]", path, i), want[0], value, nullMatchesAll)...)
 		}
 	}
 	return diffs

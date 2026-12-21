@@ -193,6 +193,8 @@ func TestLeaveDuringAGame(t *testing.T) {
 		}
 		return got
 	}
+	must(t, l.SetConnected(0, true))
+	must(t, l.SetConnected(1, true))
 
 	must(t, l.Leave(0))
 	view := l.View(1)
@@ -206,11 +208,15 @@ func TestLeaveDuringAGame(t *testing.T) {
 
 	version := l.View(0).Version
 	mustJoin(t, l, 0, 0)
-	if want := []bool{true, true}; !slices.Equal(connected(), want) {
-		t.Errorf("connected = %v, want %v", connected(), want)
+	if want := []bool{false, true}; !slices.Equal(connected(), want) {
+		t.Errorf("connected = %v right after Join, want %v", connected(), want)
 	}
 	if got := l.View(0).Version; got != version+1 {
 		t.Errorf("version = %d after coming back, want %d", got, version+1)
+	}
+	must(t, l.SetConnected(0, true))
+	if want := []bool{true, true}; !slices.Equal(connected(), want) {
+		t.Errorf("connected = %v, want %v", connected(), want)
 	}
 
 	must(t, l.Leave(0))
@@ -218,6 +224,31 @@ func TestLeaveDuringAGame(t *testing.T) {
 	if _, ok := m.Get(l.Code()); ok {
 		t.Error("a game without humans is still there")
 	}
+}
+
+func TestSetConnected(t *testing.T) {
+	m, _ := newTestManager()
+	l := newLobby(t, m, 0, 1)
+	must(t, l.AddBot(0))
+	if l.View(0).Seats[0].Connected {
+		t.Error("connected right after Join")
+	}
+
+	for _, connected := range []bool{true, false} {
+		version := l.View(0).Version
+		must(t, l.SetConnected(0, connected))
+		if got := l.View(0); got.Seats[0].Connected != connected || got.Version != version+1 {
+			t.Errorf("connected = %v, version = %d; want %v, %d",
+				got.Seats[0].Connected, got.Version, connected, version+1)
+		}
+		checkUnchanged(t, l, func() { must(t, l.SetConnected(0, connected)) })
+	}
+
+	checkUnchanged(t, l, func() {
+		for _, seat := range []int{-1, 1, 2, 4} { // 1 is a bot
+			checkRefused(t, l.SetConnected(seat, false), CodeBadRequest, "")
+		}
+	})
 }
 
 func TestSetReady(t *testing.T) {

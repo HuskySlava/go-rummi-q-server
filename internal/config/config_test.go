@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,7 @@ const fullFile = `http_config:
   listen_host: "127.0.0.1"
   listen_port: 4000
   timeout: 10
+  allowed_origins: ["https://file.test", "https://file2.test/"]
 `
 
 // writeFile returns the path of a config file with the content.
@@ -29,6 +31,7 @@ func getenv(env map[string]string) func(string) string {
 
 func TestLoad(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "config.yaml")
+	defaultOrigins := []string{"http://localhost:4200"}
 
 	tests := []struct {
 		name string
@@ -39,43 +42,59 @@ func TestLoad(t *testing.T) {
 		{
 			name: "missing file gives defaults",
 			path: missing,
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30, AllowedOrigins: defaultOrigins}},
 		},
 		{
 			name: "empty file gives defaults",
 			path: writeFile(t, ""),
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30, AllowedOrigins: defaultOrigins}},
 		},
 		{
 			name: "full file",
 			path: writeFile(t, fullFile),
-			want: Config{HTTPConfig: HTTPConfig{ListenHost: "127.0.0.1", ListenPort: 4000, Timeout: 10}},
+			want: Config{HTTPConfig: HTTPConfig{
+				ListenHost: "127.0.0.1", ListenPort: 4000, Timeout: 10,
+				AllowedOrigins: []string{"https://file.test", "https://file2.test"},
+			}},
 		},
 		{
 			name: "partial file keeps the other defaults",
 			path: writeFile(t, "http_config:\n  listen_port: 4000\n"),
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 4000, Timeout: 30}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 4000, Timeout: 30, AllowedOrigins: defaultOrigins}},
+		},
+		{
+			name: "origins with spaces, slashes and empty entries",
+			path: missing,
+			env:  map[string]string{"RQ_ALLOWED_ORIGINS": " https://a.test/ ,, http://b.test:8080, "},
+			want: Config{HTTPConfig: HTTPConfig{
+				ListenPort: 3000, Timeout: 30,
+				AllowedOrigins: []string{"https://a.test", "http://b.test:8080"},
+			}},
 		},
 		{
 			name: "environment wins over the file",
 			path: writeFile(t, fullFile),
 			env: map[string]string{
-				"RQ_LISTEN_HOST":    "0.0.0.0",
-				"RQ_LISTEN_PORT":    "5000",
-				"RQ_REDIS_ADDR":     "redis.test:6379",
-				"RQ_REDIS_PASSWORD": "test-password",
-				"RQ_REDIS_DB":       "2",
+				"RQ_LISTEN_HOST":     "0.0.0.0",
+				"RQ_LISTEN_PORT":     "5000",
+				"RQ_ALLOWED_ORIGINS": "https://env.test",
+				"RQ_REDIS_ADDR":      "redis.test:6379",
+				"RQ_REDIS_PASSWORD":  "test-password",
+				"RQ_REDIS_DB":        "2",
 			},
 			want: Config{
-				HTTPConfig: HTTPConfig{ListenHost: "0.0.0.0", ListenPort: 5000, Timeout: 10},
-				Redis:      RedisConfig{Addr: "redis.test:6379", Password: "test-password", DB: 2},
+				HTTPConfig: HTTPConfig{
+					ListenHost: "0.0.0.0", ListenPort: 5000, Timeout: 10,
+					AllowedOrigins: []string{"https://env.test"},
+				},
+				Redis: RedisConfig{Addr: "redis.test:6379", Password: "test-password", DB: 2},
 			},
 		},
 		{
 			name: "environment without a file",
 			path: missing,
 			env:  map[string]string{"RQ_LISTEN_PORT": "5000"},
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 5000, Timeout: 30}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 5000, Timeout: 30, AllowedOrigins: defaultOrigins}},
 		},
 	}
 	for _, tt := range tests {
@@ -84,7 +103,7 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if *got != tt.want {
+			if !reflect.DeepEqual(*got, tt.want) {
 				t.Errorf("Load = %+v, want %+v", *got, tt.want)
 			}
 		})

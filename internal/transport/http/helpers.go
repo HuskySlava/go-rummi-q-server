@@ -27,6 +27,7 @@ type errorResponse struct {
 type errorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Detail  string `json:"detail,omitempty"` // only for invalid_play
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

@@ -1,4 +1,4 @@
-// Package docs_test checks the documents that the server and the client share.
+// Package docs_test checks the documents and the doc comments of the repo.
 package docs_test
 
 import (

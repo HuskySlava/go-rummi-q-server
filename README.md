@@ -30,4 +30,20 @@ From the repo root:
 go run ./cmd
 ```
 
-The server reads `config.yaml` (port 3000) and needs a running Redis. Set it with `REDIS_ADDR` (default `localhost:6379`), `REDIS_PASSWORD` and `REDIS_DB`.
+Redis and the config file are both optional. The server reads `config.yaml` next to the binary, or else in the working directory. Without a file it listens on port 3000. Environment variables win over the file:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `RQ_LISTEN_HOST` | Host to listen on | empty (all interfaces) |
+| `RQ_LISTEN_PORT` | Port to listen on | `3000` |
+| `RQ_REDIS_ADDR` | Redis address, such as `localhost:6379` | empty (data in memory, lost on restart) |
+| `RQ_REDIS_PASSWORD` | Redis password | empty |
+| `RQ_REDIS_DB` | Redis database number | `0` |
+
+If `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start. The current routes don't use the store yet, so players and lobbies are lost on restart even with Redis.
+
+To run the storage tests against a real Redis too:
+
+```sh
+RQ_TEST_REDIS_ADDR=localhost:6379 go test -race -count=1 ./internal/store/...
+```

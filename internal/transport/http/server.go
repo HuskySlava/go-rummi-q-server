@@ -20,8 +20,9 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func StartServer(httpConfig config.HTTPConfig) error {
-	mux := NewRouter()
+// StartServer serves the API until the server fails or is closed.
+func StartServer(httpConfig config.HTTPConfig, deps Deps) error {
+	mux := NewRouter(deps)
 
 	securedMux := securityHeaders(mux)
 

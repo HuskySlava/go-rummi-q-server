@@ -94,12 +94,11 @@ func (l *Lobby) View(seat int) State {
 	for i, s := range l.seats {
 		if s != nil {
 			state.Seats = append(state.Seats, SeatState{
-				Seat:  i,
-				Name:  s.name,
-				Bot:   s.bot,
-				Ready: s.ready,
-				// Until sockets are tracked, everyone who has not left counts.
-				Connected: !s.left,
+				Seat:      i,
+				Name:      s.name,
+				Bot:       s.bot,
+				Ready:     s.ready,
+				Connected: s.bot || s.connected,
 			})
 		}
 	}

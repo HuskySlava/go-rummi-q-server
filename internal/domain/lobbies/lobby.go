@@ -67,11 +67,12 @@ type Lobby struct {
 
 // seat is a taken seat.
 type seat struct {
-	playerID string // empty for a bot
-	name     string
-	bot      bool
-	ready    bool
-	left     bool // a human who left during the game
+	playerID  string // empty for a bot
+	name      string
+	bot       bool
+	ready     bool
+	connected bool // a human with an open connection; not used for bots
+	left      bool // a human who left during the game
 }
 
 // Code returns the lobby's code.
@@ -87,7 +88,8 @@ func (l *Lobby) Info() Info {
 // ## Seats ##
 
 // Join gives the player the lowest free seat and returns it. A player who has a
-// seat gets the same one again, in every status.
+// seat gets the same one again, in every status. It doesn't mark the seat as
+// connected: see SetConnected.
 func (l *Lobby) Join(p Player) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -135,6 +137,25 @@ func (l *Lobby) Leave(seat int) error {
 		l.onEmpty(l)
 	}
 	return err
+}
+
+// SetConnected says whether the human in the seat has an open connection. It
+// works in every status.
+func (l *Lobby) SetConnected(seat int, connected bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.checkOpen(); err != nil {
+		return err
+	}
+	s, err := l.human(seat)
+	if err != nil {
+		return err
+	}
+	if s.connected != connected {
+		s.connected = connected
+		l.version++
+	}
+	return nil
 }
 
 // SetReady says whether the human in the seat is ready to start.
@@ -297,6 +318,7 @@ func (l *Lobby) leave(seat int) (empty bool, err error) {
 	}
 
 	s.left = true
+	s.connected = false
 	if l.status == StatusWaiting {
 		l.seats[seat] = nil
 	}

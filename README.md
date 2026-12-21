@@ -12,9 +12,10 @@ The server is at an early stage.
 - `GET /api/players/me`: read the player that owns the token.
 - `POST /api/lobbies`: open a lobby and get its code. Needs the token.
 - `GET /api/lobbies/{code}`: read a lobby's status and how many seats are taken.
+- `GET /api/lobbies/{code}/ws`: the WebSocket to join a lobby and play. The token goes in the first message.
 - `GET /api/health`: check that the server is up.
 
-The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard and the WebSocket, which don't exist yet. Without the WebSocket nobody can join a lobby.
+The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard, which doesn't exist yet. Bots can take a seat, but nothing plays for them yet, and turns don't time out.
 
 ## Build and test
 Needs Go 1.25.4 or later. Tests don't need Redis.
@@ -38,6 +39,7 @@ Redis and the config file are both optional. The server reads `config.yaml` next
 |---|---|---|
 | `RQ_LISTEN_HOST` | Host to listen on | empty (all interfaces) |
 | `RQ_LISTEN_PORT` | Port to listen on | `3000` |
+| `RQ_ALLOWED_ORIGINS` | Web pages that may open the WebSocket, separated by commas | `http://localhost:4200` |
 | `RQ_REDIS_ADDR` | Redis address, such as `localhost:6379` | empty (data in memory, lost on restart) |
 | `RQ_REDIS_PASSWORD` | Redis password | empty |
 | `RQ_REDIS_DB` | Redis database number | `0` |

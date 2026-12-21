@@ -1,26 +1,33 @@
-# Go Rummi Q Server
+# Rummi Q server
 
-## Idea
-Using Go, create a server to handle a multiplayer tile-based number game inspired by Rummikub®.
+Rummi Q is an original tile rummy game for 2 to 4 players. This is its Go server. It is not affiliated with any other product.
 
-> Rummikub® is a registered trademark of Orly Fidelman.
-> This project is an independent implementation that follows similar rules but is not affiliated with or endorsed by the trademark owner.
+## Docs
+- [Rules](docs/RULES.md): how the game is played.
+- [Protocol](docs/PROTOCOL.md): the HTTP and WebSocket contract with the client.
 
-## Features / Goals
-1. Handle lobbies:
-   * Create a lobby upon a request from frontend
-   * Generate a lobby id that can be used to connect players via url / deeplink
+## What works today
+The server is at an early stage.
+- Create a player (`POST /player`) and list players (`GET /players`, debug only).
+- Create a lobby (`POST /lobbies`) and join it (`POST /lobbies/{id}/join`).
+- A game is shuffled and dealt in memory when a second player joins.
 
-2. Handle game state: 
-   * Generate a game for lobby 
-   * Keep state of the game
-   * Handle turns
-   * Send state updates to frontend WebSocket
-   * Validate player moves 
-   * Anti-Cheat 
+There are no turns over the network, no WebSocket and no `/api` routes yet. The protocol describes the target, not the current routes.
 
-## Setup
-  * TBD
+## Build and test
+Needs Go 1.25.4 or later. Tests don't need Redis.
 
-## Roadmap / TODO
-  * TBD
+```sh
+go vet ./...
+go build ./...
+go test -race ./...
+```
+
+## Run
+From the repo root:
+
+```sh
+go run ./cmd
+```
+
+The server reads `config.yaml` (port 3000) and needs a running Redis. Set it with `REDIS_ADDR` (default `localhost:6379`), `REDIS_PASSWORD` and `REDIS_DB`.

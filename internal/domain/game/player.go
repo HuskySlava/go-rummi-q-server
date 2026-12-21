@@ -67,7 +67,7 @@ func GetAllPlayersJSON() (PlayersInfo, error) {
 	}
 
 	data := PlayersInfo{
-		"players": result,
+		Players: result,
 	}
 
 	return data, nil

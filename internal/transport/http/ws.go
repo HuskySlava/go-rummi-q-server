@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/store"
@@ -18,8 +18,8 @@ import (
 const (
 	maxMessageBytes = 16 << 10
 
-	defaultHelloTimeout = 5 * time.Second
-	defaultIdleTimeout  = 60 * time.Second
+	helloTimeout       = 5 * time.Second
+	defaultIdleTimeout = 60 * time.Second
 )
 
 var errTooManyMessages = errors.New("the client sends too many messages")
@@ -27,15 +27,15 @@ var errTooManyMessages = errors.New("the client sends too many messages")
 // wsHandler serves the WebSocket of a lobby. It has no auth middleware: the
 // token comes in the first message.
 type wsHandler struct {
-	players      *players.Service
-	lobbies      *lobbies.Manager
-	hub          *hub
-	sockets      *sockets
-	logger       *slog.Logger
-	now          func() time.Time
-	upgrader     websocket.Upgrader
-	helloTimeout time.Duration
-	idleTimeout  time.Duration
+	players     *players.Service
+	lobbies     *lobbies.Manager
+	hub         *hub
+	sockets     *sockets
+	logger      *slog.Logger
+	now         func() time.Time
+	clock       clock.Clock
+	upgrader    websocket.Upgrader
+	idleTimeout time.Duration
 }
 
 func newWSHandler(deps Deps, allowed origins) *wsHandler {
@@ -46,16 +46,13 @@ func newWSHandler(deps Deps, allowed origins) *wsHandler {
 		sockets: newSockets(),
 		logger:  deps.Logger,
 		now:     deps.Now,
+		clock:   deps.Clock,
 		upgrader: websocket.Upgrader{
 			HandshakeTimeout: writeTimeout, // it only limits writing the answer
 			CheckOrigin:      allowed.allowSocket,
 			Error:            upgradeError(deps.Logger),
 		},
-		helloTimeout: deps.HelloTimeout,
-		idleTimeout:  deps.IdleTimeout,
-	}
-	if h.helloTimeout == 0 {
-		h.helloTimeout = defaultHelloTimeout
+		idleTimeout: deps.IdleTimeout,
 	}
 	if h.idleTimeout == 0 {
 		h.idleTimeout = defaultIdleTimeout
@@ -108,29 +105,31 @@ func (h *wsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // hello waits for the first message and returns the player it names. If it
 // reports false, the connection is over.
 func (h *wsHandler) hello(ctx context.Context, c *wsConn) (store.Player, bool) {
-	unauthorized := func() (store.Player, bool) {
+	refuse := func() {
 		// One message for every case: don't say what is wrong with a token.
 		c.finish(encodeErrorBody(errorBody{
 			Code:    codeUnauthorized,
 			Message: "The first message must be a hello with a valid token.",
 		}), websocket.ClosePolicyViolation)
+	}
+	unauthorized := func() (store.Player, bool) {
+		refuse()
 		return store.Player{}, false
 	}
 
-	data, err := h.next(c, h.helloTimeout)
-	if err != nil {
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			return unauthorized()
-		}
-		return store.Player{}, false // the client is gone or sent too much
+	timer := h.clock.AfterFunc(helloTimeout, refuse) // closing the socket ends next
+	data, err := h.next(c, h.idleTimeout)
+	if !timer.Stop() || err != nil {
+		// Too late, or the client is gone or sent too much. A hello that arrives
+		// together with the timeout must not take a seat on a closing socket.
+		return store.Player{}, false
 	}
 	m, err := decodeClientMessage(data)
 	if err != nil || m.Type != typeHello {
 		return unauthorized()
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, h.helloTimeout)
+	ctx, cancel := context.WithTimeout(ctx, helloTimeout)
 	defer cancel()
 	player, err := h.players.Authenticate(ctx, m.Token)
 	if errors.Is(err, players.ErrUnauthorized) {
@@ -240,7 +239,12 @@ func (c *wsConn) read(timeout time.Duration) ([]byte, error) {
 	if err := c.socket.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		return nil, err
 	}
-	_, data, err := c.socket.ReadMessage()
+	kind, data, err := c.socket.ReadMessage()
+	if kind == websocket.BinaryMessage {
+		// The protocol is JSON text only. Nothing is no valid JSON, so the decoder
+		// refuses it.
+		data = nil
+	}
 	return data, err
 }
 

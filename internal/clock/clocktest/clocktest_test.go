@@ -1,6 +1,8 @@
 package clocktest
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -78,6 +80,24 @@ func TestTimersStartedByTimers(t *testing.T) {
 	})
 	c.Advance(2 * time.Second)
 	r.check(t, 1, "first 1s", "second 1s", "third 2s")
+}
+
+func TestWaitPending(t *testing.T) {
+	c := New(start)
+	go func() {
+		for range 3 {
+			c.AfterFunc(time.Second, func() {})
+		}
+	}()
+	if err := c.WaitPending(t.Context(), 3); err != nil {
+		t.Errorf("WaitPending = %v, want nil", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := c.WaitPending(ctx, 4); !errors.Is(err, context.Canceled) {
+		t.Errorf("WaitPending = %v, want context.Canceled", err)
+	}
 }
 
 func TestAdvanceZero(t *testing.T) {

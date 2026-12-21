@@ -27,11 +27,13 @@ const (
 // testDeps returns what every router needs: a new store, no logs, and a time that
 // stands still.
 func testDeps(manager *lobbies.Manager) Deps {
+	c := clocktest.New(testStart)
 	return Deps{
 		Players: players.NewService(store.NewMemory()),
 		Lobbies: manager,
 		Logger:  slog.New(slog.DiscardHandler),
-		Now:     clocktest.New(testStart).Now,
+		Now:     c.Now,
+		Clock:   c,
 	}
 }
 

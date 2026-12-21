@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 )
@@ -28,15 +29,14 @@ type Deps struct {
 	Logger *slog.Logger
 	// Now is the time for the rate limits and the durations in the log.
 	Now func() time.Time
+	// Clock runs the timeout of a new socket that doesn't say hello.
+	Clock clock.Clock
 
 	// AllowedOrigins are the web pages that may use the API.
 	AllowedOrigins []string
 	// TrustProxy says that every request comes through a proxy that sets the
 	// X-Forwarded headers. Without such a proxy, clients can fake their address.
 	TrustProxy bool
-	// HelloTimeout is how long a new socket may take to say hello. Zero means 5
-	// seconds.
-	HelloTimeout time.Duration
 	// IdleTimeout is how long a socket may stay silent. Zero means 60 seconds.
 	IdleTimeout time.Duration
 }

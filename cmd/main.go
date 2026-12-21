@@ -62,6 +62,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Leaderboard:    st,
 		Logger:         logger,
 		Now:            realClock.Now,
+		Clock:          realClock,
 		AllowedOrigins: cfg.HTTPConfig.AllowedOrigins,
 		TrustProxy:     cfg.HTTPConfig.TrustProxy,
 	}

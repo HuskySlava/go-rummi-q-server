@@ -30,7 +30,7 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 
 ## What it doesn't protect against
 - **No accounts.** Whoever has the token is the player. A lost token can't be recovered, and a stolen one can't be revoked.
-- **No TLS of its own.** Without a TLS proxy in front, tokens and racks cross the network in plain text. Behind the proxy, set `RQ_TRUST_PROXY=1`, and make the proxy the only way to reach the server: see [Run](../README.md#run).
+- **No TLS of its own.** Without a TLS proxy in front, tokens and racks cross the network in plain text. Behind the proxy, set `RQ_TRUST_PROXY=1`, and make the proxy the only way to reach the server: see [Settings](../README.md#settings).
 - **Data in memory by default.** Without Redis, players and the leaderboard are lost on restart. Lobbies and running games always are.
 - **Limits per process.** Several servers don't share their counts.
 - **Open lobbies.** Anyone with the code can take a free seat before the game starts.

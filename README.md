@@ -41,14 +41,42 @@ go test -run '^$' -fuzz '^FuzzPlay$' -fuzztime 60s ./internal/domain/game
 
 The others are `FuzzParseTile` and `FuzzClassify` in the same package, and `FuzzClientMessage` in `./internal/transport/http`.
 
-## Run
+`make vet`, `make build` and `make test` do the same, and `make build` puts the binary in `bin/`.
+
+## Run with Docker
+Needs Docker with BuildKit and Compose v2. From the repo root:
+
+```sh
+docker compose up --build
+```
+
+This starts the server and Redis. Check it at <http://localhost:3000/api/health>.
+
+Press Ctrl+C to stop. `docker compose down` removes the containers and keeps the data; `docker compose down -v` also deletes the data. `make up` and `make down` do the same as the commands without `-v`, and `make up` also sets the version from git.
+
+`make docker` builds only the image, as `rummi-q`. To build it for two platforms:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=1.0.0 -t rummi-q .
+```
+
+If the build says that the Go version is too old, get a newer base image with `docker build --pull -t rummi-q .`.
+
+## Run without Docker
 From the repo root:
 
 ```sh
 go run ./cmd
 ```
 
-Redis and the config file are both optional. The server reads `config.yaml` next to the binary, or else in the working directory. Without a file it listens on port 3000. Environment variables win over the file:
+Or `make run`, which builds `bin/rummi-q` with its version and starts it. Redis is optional.
+
+The binary has two flags:
+- `-version` prints the version and exits.
+- `-healthcheck` calls `GET /api/health` on the configured port and exits with 0 if the server is up, or else with 1. It reads the same settings as the server, and it doesn't check Redis.
+
+## Settings
+The config file is optional. The server reads `config.yaml` next to the binary, or else in the working directory. The Docker image has no config file. Environment variables win over the file:
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -59,12 +87,14 @@ Redis and the config file are both optional. The server reads `config.yaml` next
 | `RQ_REDIS_ADDR` | Redis address, such as `localhost:6379` | empty (data in memory, lost on restart) |
 | `RQ_REDIS_PASSWORD` | Redis password | empty |
 | `RQ_REDIS_DB` | Redis database number | `0` |
+| `RQ_TEST_REDIS_ADDR` | Tests only: address of a real Redis for the storage tests. The server ignores it | empty (those tests are skipped) |
 
 **Set `RQ_TRUST_PROXY=1` only behind a proxy that sets `X-Forwarded-For` and `X-Forwarded-Proto` itself**, and that is the only way to reach the server. Without such a proxy, clients can fake their address and get around the limits. Behind a proxy without the setting, all clients count as one and share the limits.
 
 The log goes to stderr, one JSON object per line. On SIGINT or SIGTERM the server closes all WebSockets, waits up to 10 seconds and exits. A second signal ends it at once.
 
 If `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start.
+
 To run the storage tests against a real Redis too:
 
 ```sh

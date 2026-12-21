@@ -4,7 +4,10 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -30,26 +33,63 @@ const (
 	shutdownGrace    = 10 * time.Second
 )
 
+// version is set at build time with -ldflags "-X main.version=...", which only
+// works on a package variable. Nothing writes to it at runtime.
+var version = "dev"
+
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// run does what the flags in args ask for and returns the exit code. Without a
+// flag it serves until a signal ends it.
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("rummi-q", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	showVersion := flags.Bool("version", false, "print the version and exit")
+	healthcheck := flags.Bool("healthcheck", false, "check that the server on the configured port is up, and exit with 0 or 1")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	if *showVersion {
+		fmt.Fprintln(stdout, version)
+		return 0
+	}
+
+	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	cfg, err := config.Load(configPath(), getenv)
+	if err != nil {
+		logger.Error("Can't load the config", "error", err)
+		return 1
+	}
+
+	if *healthcheck {
+		if err := checkHealth(context.Background(), cfg.HTTPConfig); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	// After the first signal, a second one ends the process at once.
 	context.AfterFunc(ctx, stop)
 
-	if err := run(ctx, logger); err != nil {
+	if err := serve(ctx, cfg, logger); err != nil {
 		logger.Error("Server failed", "error", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-// run serves until ctx ends. It returns an error only if the server can't start
-// or fails.
-func run(ctx context.Context, logger *slog.Logger) error {
-	cfg, err := config.Load(configPath(), os.Getenv)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
+// serve runs the server until ctx ends. It returns an error only if the server
+// can't start or fails.
+func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	st, err := openStore(ctx, cfg.Redis, logger)
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
@@ -71,7 +111,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Info("Server started", "address", ln.Addr().String())
+	logger.Info("Server started", "version", version, "address", ln.Addr().String())
 	if err := transport.Serve(ctx, ln, shutdownGrace, deps); err != nil {
 		return err
 	}

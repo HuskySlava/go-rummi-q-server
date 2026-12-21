@@ -22,7 +22,7 @@ const (
 )
 
 func newTestRouter() http.Handler {
-	return NewRouter(Deps{Players: players.NewService(store.NewMemory())})
+	return NewRouter(Deps{Players: players.NewService(store.NewMemory()), Lobbies: newTestLobbies()})
 }
 
 func send(h http.Handler, method, path, body string, header map[string]string) *httptest.ResponseRecorder {

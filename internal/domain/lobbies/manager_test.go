@@ -1,0 +1,177 @@
+package lobbies
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestCreateAndGet(t *testing.T) {
+	m, _ := newTestManager()
+	seen := make(map[string]bool)
+	for _, turnSeconds := range []int{0, 30, 60, 120} {
+		l, err := m.Create(turnSeconds)
+		if err != nil {
+			t.Fatalf("Create(%d): %v", turnSeconds, err)
+		}
+		code := l.Code()
+		if len(code) != 6 || strings.Trim(code, "ABCDEFGHJKMNPQRSTUVWXYZ23456789") != "" {
+			t.Errorf("code %q breaks the protocol", code)
+		}
+		if seen[code] {
+			t.Errorf("code %q is used twice", code)
+		}
+		seen[code] = true
+
+		for _, c := range []string{code, strings.ToLower(code)} {
+			if got, ok := m.Get(c); !ok || got != l {
+				t.Errorf("Get(%q) did not find the lobby", c)
+			}
+		}
+		if got := l.View(0).Lobby.TurnSeconds; got != turnSeconds {
+			t.Errorf("turn seconds = %d, want %d", got, turnSeconds)
+		}
+	}
+	if _, ok := m.Get("AAAAAA"); ok {
+		t.Error("Get found a lobby that does not exist")
+	}
+}
+
+func TestCreateRefusesTurnSeconds(t *testing.T) {
+	m, _ := newTestManager()
+	for _, turnSeconds := range []int{-1, 1, 45, 90, 121} {
+		_, err := m.Create(turnSeconds)
+		checkRefused(t, err, CodeBadRequest, "")
+	}
+}
+
+func TestCreateCodes(t *testing.T) {
+	first := []byte{0, 1, 2, 3, 4, 5}
+	script := slices.Concat(
+		first,
+		first, // taken: must be dropped
+		[]byte{255, 248, 247, 31, 30, 0},
+		[]byte{1, 2, 3, 4, 5, 6},
+	)
+	m := NewManager(newClock().Now, bytes.NewReader(script))
+	for _, want := range []string{"ABCDEF", "9A9ABC"} {
+		l, err := m.Create(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Code() != want {
+			t.Errorf("code = %q, want %q", l.Code(), want)
+		}
+	}
+
+	// The script is over.
+	_, err := m.Create(0)
+	checkRefused(t, err, CodeInternal, "")
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("error %v does not wrap the cause", err)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestCreateGivesUp(t *testing.T) {
+	m := NewManager(newClock().Now, zeroReader{})
+	if _, err := m.Create(0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Create(0)
+	checkRefused(t, err, CodeInternal, "")
+}
+
+func TestRemove(t *testing.T) {
+	m, _ := newTestManager()
+	l := newLobby(t, m, 0, 1)
+	m.Remove(strings.ToLower(l.Code()))
+	m.Remove(l.Code()) // nothing left to remove
+	if _, ok := m.Get(l.Code()); ok {
+		t.Error("the lobby is still there")
+	}
+
+	_, joinErr := l.Join(player(0))
+	for name, err := range map[string]error{
+		"Join":      joinErr,
+		"Leave":     l.Leave(0),
+		"SetReady":  l.SetReady(0, true),
+		"AddBot":    l.AddBot(0),
+		"RemoveBot": l.RemoveBot(0, 1),
+		"Start":     l.Start(0),
+		"Play":      l.Play(0, nil),
+		"Draw":      l.Draw(0),
+		"Rematch":   l.Rematch(0),
+	} {
+		t.Run(name, func(t *testing.T) { checkRefused(t, err, CodeNotFound, "") })
+	}
+}
+
+func TestClosedLobbyLeavesANewerOneAlone(t *testing.T) {
+	m := NewManager(newClock().Now, zeroReader{}) // every code is the same
+	old := newLobby(t, m, 0, 1)
+	m.Remove(old.Code())
+	newer := newLobby(t, m, 0, 1)
+
+	m.forget(old)
+	if got, ok := m.Get(newer.Code()); !ok || got != newer {
+		t.Error("the newer lobby with the same code was removed")
+	}
+}
+
+func TestConcurrentUse(t *testing.T) {
+	m, _ := newTestManager()
+	l := newLobby(t, m, 60, 1) // seat 0 stays, so the lobby does too
+	var wg sync.WaitGroup
+	for i := 1; i <= 8; i++ {
+		wg.Go(func() {
+			for range 100 {
+				seat, err := l.Join(player(i))
+				if err == nil {
+					l.View(seat)
+					if err := l.Leave(seat); err != nil {
+						t.Errorf("leave: %v", err)
+					}
+				} else if code := err.(*Error).Code; code != CodeLobbyFull {
+					t.Errorf("join: %v", err)
+				}
+				if _, ok := m.Get(l.Code()); !ok {
+					t.Error("the lobby is gone")
+				}
+				l.Info()
+			}
+		})
+		wg.Go(func() {
+			// Lobbies that close themselves while others are created.
+			for range 20 {
+				other, err := m.Create(0)
+				if err != nil {
+					t.Errorf("create: %v", err)
+					return
+				}
+				seat, err := other.Join(player(i))
+				if err != nil {
+					t.Errorf("join: %v", err)
+					return
+				}
+				if err := other.Leave(seat); err != nil {
+					t.Errorf("leave: %v", err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got := l.Info().SeatsTaken; got != 1 {
+		t.Errorf("%d seats taken, want 1", got)
+	}
+}

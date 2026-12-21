@@ -10,9 +10,11 @@ Rummi Q is an original tile rummy game for 2 to 4 players. This is its Go server
 The server is at an early stage.
 - `POST /api/players`: create a player and get their secret token.
 - `GET /api/players/me`: read the player that owns the token.
+- `POST /api/lobbies`: open a lobby and get its code. Needs the token.
+- `GET /api/lobbies/{code}`: read a lobby's status and how many seats are taken.
 - `GET /api/health`: check that the server is up.
 
-The [protocol](docs/PROTOCOL.md) has the details. It also describes lobbies, the leaderboard and the WebSocket, which don't exist yet.
+The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard and the WebSocket, which don't exist yet. Without the WebSocket nobody can join a lobby.
 
 ## Build and test
 Needs Go 1.25.4 or later. Tests don't need Redis.

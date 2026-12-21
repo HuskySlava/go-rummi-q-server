@@ -1,0 +1,6 @@
+# Only what the build needs. Not "**/*.go": that would also send nested worktrees.
+*
+!go.mod
+!go.sum
+!cmd/**/*.go
+!internal/**/*.go

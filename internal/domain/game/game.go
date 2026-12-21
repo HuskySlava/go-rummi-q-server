@@ -1,12 +1,16 @@
+// Package game holds the tiles, the melds and the game itself. The rules are in
+// docs/RULES.md.
 package game
 
 import (
+	cryptorand "crypto/rand"
 	"fmt"
+	"math/rand/v2"
+
 	"github.com/google/uuid"
-	"math/rand"
-	"time"
 )
 
+// Game is one game between 2 to 4 players.
 type Game struct {
 	GameID          uuid.UUID
 	TilePool        []Tile
@@ -16,33 +20,34 @@ type Game struct {
 	PlayerWon       *Player
 }
 
+// NewGame shuffles the tiles, deals a hand to each player and picks a random
+// player to start. On an error the players are left as they were.
 func NewGame(players []Player) (*Game, error) {
-
-	var g = &Game{}
-
-	if len(players) == 0 {
-		err := fmt.Errorf("cannot start game without players")
+	r, err := newRand()
+	if err != nil {
 		return nil, err
 	}
 
-	g.GameID = uuid.New()
+	pool := NewPool()
+	Shuffle(pool, r)
+	racks, rest, err := Deal(pool, len(players))
+	if err != nil {
+		return nil, fmt.Errorf("start game: %w", err)
+	}
+	for i := range players {
+		players[i].Hand = racks[i]
+	}
 
-	// Generate and shuffle tiles
-	g.TilePool = generateTilePool()
-	g.shuffleTiles()
-
-	g.Board = make([]Meld, 0)
-	g.Players = players
-
-	g.dealTiles()
-
-	// Set initial player turn
-	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	g.PlayerTurnIndex = r.Intn(len(g.Players))
-
-	return g, nil
+	return &Game{
+		GameID:          uuid.New(),
+		TilePool:        rest,
+		Board:           make([]Meld, 0),
+		Players:         players,
+		PlayerTurnIndex: r.IntN(len(players)),
+	}, nil
 }
 
+// NextTurn passes the turn to the next player, and from the last to the first.
 func (g *Game) NextTurn() {
 	if len(g.Players) == 0 {
 		return
@@ -56,74 +61,11 @@ func (g *Game) NextTurn() {
 
 // ## helpers ##
 
-func generateTiles(amount int, color Color, copies int) []Tile {
-	tiles := make([]Tile, 0, amount*copies)
-	for i := 1; i <= amount; i++ {
-		for c := 0; c < copies; c++ {
-			if color == ColorJoker {
-				tiles = append(tiles, NewTile(color, JokerValue))
-			} else {
-				tiles = append(tiles, NewTile(color, i))
-			}
-		}
+// newRand returns a random source that players cannot predict.
+func newRand() (*rand.Rand, error) {
+	var seed [32]byte
+	if _, err := cryptorand.Read(seed[:]); err != nil {
+		return nil, fmt.Errorf("seed random source: %w", err)
 	}
-	return tiles
-}
-
-func generateTilePool() []Tile {
-
-	const StandardTileCount = 13
-	const TileCopies = 2
-
-	const JokerTileCount = 1
-	const JokerCopies = 2
-
-	type colorInfo struct {
-		amount int
-		copies int
-		color  Color
-	}
-
-	colors := []colorInfo{
-		{amount: StandardTileCount, color: ColorRed, copies: TileCopies},
-		{amount: StandardTileCount, color: ColorBlue, copies: TileCopies},
-		{amount: StandardTileCount, color: ColorPurple, copies: TileCopies},
-		{amount: StandardTileCount, color: ColorBlack, copies: TileCopies},
-		{amount: JokerTileCount, color: ColorJoker, copies: JokerCopies},
-	}
-
-	poolSize := 0
-	for _, ci := range colors {
-		poolSize += ci.amount * ci.copies
-	}
-
-	tiles := make([]Tile, 0, poolSize)
-
-	for _, ci := range colors {
-		tiles = append(tiles, generateTiles(ci.amount, ci.color, ci.copies)...)
-	}
-
-	return tiles
-}
-
-func (g *Game) shuffleTiles() {
-	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	r.Shuffle(len(g.TilePool), func(i, j int) {
-		g.TilePool[i], g.TilePool[j] = g.TilePool[j], g.TilePool[i]
-	})
-}
-
-func (g *Game) dealTiles() {
-	const initialTilesPerPlayer = 14
-	playersAmount := len(g.Players)
-
-	for i := 0; i < playersAmount; i++ {
-		start := i * initialTilesPerPlayer
-		end := start + initialTilesPerPlayer
-		playerTiles := []Meld{g.TilePool[start:end]}
-		g.Players[i].Hand = append([]Meld{}, playerTiles...)
-	}
-
-	// Remove from the pool
-	g.TilePool = g.TilePool[playersAmount*initialTilesPerPlayer:]
+	return rand.New(rand.NewChaCha8(seed)), nil
 }

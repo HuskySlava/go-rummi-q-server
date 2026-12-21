@@ -32,7 +32,8 @@ func TestSoak(t *testing.T) {
 	// At least one move per second, so that no lobby gets to the 10 minutes after
 	// which it is removed for want of a human.
 	think := ThinkTime{Min: time.Second / 2, Max: time.Second}
-	c := parallelClock{newClock()}
+	var timers sync.WaitGroup
+	c := parallelClock{Fake: newClock(), running: &timers}
 	m := newManager(c, rand.NewChaCha8([32]byte{1}), think)
 	m.SetNotify(func(l *Lobby) {
 		// What the hub does after a change, while other lobbies move.
@@ -73,6 +74,9 @@ func TestSoak(t *testing.T) {
 		}
 		c.Advance(think.Max)
 	}
+	// A lobby is finished before its timer has told the listener, which needs the
+	// lobby to be there.
+	timers.Wait()
 
 	for _, l := range lobbies {
 		m.Remove(l.Code())
@@ -86,10 +90,13 @@ func TestSoak(t *testing.T) {
 }
 
 // parallelClock runs every timer on a goroutine of its own.
-type parallelClock struct{ *clocktest.Fake }
+type parallelClock struct {
+	*clocktest.Fake
+	running *sync.WaitGroup // the goroutines of timers that have fired
+}
 
 func (c parallelClock) AfterFunc(d time.Duration, f func()) clock.Timer {
-	return c.Fake.AfterFunc(d, func() { go f() })
+	return c.Fake.AfterFunc(d, func() { c.running.Go(f) })
 }
 
 // startBots returns a lobby where 4 bots play. Such a lobby isn't possible in

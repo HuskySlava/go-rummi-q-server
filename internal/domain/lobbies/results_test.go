@@ -1,10 +1,8 @@
 package lobbies
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
 	"slices"
 	"strings"
 	"testing"
@@ -249,12 +247,8 @@ func TestAbandonedGameReportsNothing(t *testing.T) {
 }
 
 func TestReportFails(t *testing.T) {
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-
 	g := startTimed(t, 60, 2)
+	logs := captureLogs(g.Lobby)
 	r := record(t, g.m, g.Lobby)
 	r.failFor = player(0).ID
 	told := false // that the game is over

@@ -3,7 +3,7 @@ package transport
 import (
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"unicode/utf8"
 
 	"go-rummi-q-server/internal/domain/lobbies"
@@ -75,10 +75,10 @@ func badMessage(message string) error {
 
 // encodeError returns the error message for err. An internal or unknown error is
 // logged and not explained.
-func encodeError(err error) []byte {
+func encodeError(logger *slog.Logger, err error) []byte {
 	var refused *lobbies.Error
 	if !errors.As(err, &refused) || refused.Code == lobbies.CodeInternal {
-		log.Printf("Failed to handle a WebSocket message: %v", err)
+		logger.Error("Failed to handle a WebSocket message", "error", err)
 		return encodeErrorBody(errorBody{Code: codeInternal, Message: "Something went wrong."})
 	}
 	return encodeErrorBody(errorBody{

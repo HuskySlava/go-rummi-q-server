@@ -44,10 +44,15 @@ Redis and the config file are both optional. The server reads `config.yaml` next
 |---|---|---|
 | `RQ_LISTEN_HOST` | Host to listen on | empty (all interfaces) |
 | `RQ_LISTEN_PORT` | Port to listen on | `3000` |
-| `RQ_ALLOWED_ORIGINS` | Web pages that may open the WebSocket, separated by commas | `http://localhost:4200` |
+| `RQ_ALLOWED_ORIGINS` | Web pages that may use the API and the WebSocket, separated by commas, such as `https://play.example.com`. No wildcards | `http://localhost:4200` |
+| `RQ_TRUST_PROXY` | `1` if the server runs behind a proxy: see below | `0` |
 | `RQ_REDIS_ADDR` | Redis address, such as `localhost:6379` | empty (data in memory, lost on restart) |
 | `RQ_REDIS_PASSWORD` | Redis password | empty |
 | `RQ_REDIS_DB` | Redis database number | `0` |
+
+**Set `RQ_TRUST_PROXY=1` only behind a proxy that sets `X-Forwarded-For` and `X-Forwarded-Proto` itself**, and that is the only way to reach the server. Without such a proxy, clients can fake their address and get around the limits. Behind a proxy without the setting, all clients count as one and share the limits.
+
+The log goes to stderr, one JSON object per line. On SIGINT or SIGTERM the server closes all WebSockets, waits up to 10 seconds and exits. A second signal ends it at once.
 
 If `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start.
 To run the storage tests against a real Redis too:
@@ -55,3 +60,15 @@ To run the storage tests against a real Redis too:
 ```sh
 RQ_TEST_REDIS_ADDR=localhost:6379 go test -race -count=1 ./internal/store/...
 ```
+
+## Limits
+Over a limit, the server answers `429` with the code `rate_limited`. The rate limits are per client address (for IPv6 per /64 network), and their answers say in `Retry-After` how many seconds to wait.
+
+| What | Limit |
+|---|---|
+| `POST /api/players` | 10 per minute |
+| `POST /api/lobbies` | 20 per minute |
+| Opening a WebSocket | 30 per minute |
+| All other requests together | 300 per minute |
+| Messages on one WebSocket | 20 per second, then it is closed |
+| Open lobbies | 5 per player who created them, 5,000 in total |

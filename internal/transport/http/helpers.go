@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"unicode/utf8"
@@ -17,6 +17,7 @@ const (
 	codeBadRequest   = "bad_request"
 	codeUnauthorized = "unauthorized"
 	codeNotFound     = "not_found"
+	codeRateLimited  = "rate_limited"
 	codeInternal     = "internal"
 )
 
@@ -33,10 +34,8 @@ type errorBody struct {
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(data); err != nil {
-		// The status is already sent, so the client can't be told.
-		log.Printf("Failed to write response: %v", err)
-	}
+	// This only fails if the client is gone.
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
@@ -44,8 +43,13 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 // writeInternal logs the cause and tells the client nothing about it.
-func writeInternal(w http.ResponseWriter, action string, err error) {
-	log.Printf("Failed to %s: %v", action, err)
+func writeInternal(w http.ResponseWriter, logger *slog.Logger, action string, err error) {
+	logger.Error("Failed to "+action, "error", err)
+	writeSomethingWrong(w)
+}
+
+// writeSomethingWrong is the answer to every internal error.
+func writeSomethingWrong(w http.ResponseWriter) {
 	writeError(w, http.StatusInternalServerError, codeInternal, "Something went wrong.")
 }
 

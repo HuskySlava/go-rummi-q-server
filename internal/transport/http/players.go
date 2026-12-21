@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"go-rummi-q-server/internal/players"
@@ -29,7 +30,9 @@ type healthResponse struct {
 	OK bool `json:"ok"`
 }
 
-func createPlayer(svc *players.Service) http.HandlerFunc {
+var errNoPlayer = errors.New("no player in the request context")
+
+func createPlayer(svc *players.Service, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req createPlayerRequest
 		if !decodeJSON(w, r, &req) {
@@ -43,7 +46,7 @@ func createPlayer(svc *players.Service) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			writeInternal(w, "create player", err)
+			writeInternal(w, logger, "create player", err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, playerCreatedResponse{PlayerID: p.ID, Name: p.Name, Token: token})
@@ -51,13 +54,15 @@ func createPlayer(svc *players.Service) http.HandlerFunc {
 }
 
 // currentPlayer must be wrapped in auth.
-func currentPlayer(w http.ResponseWriter, r *http.Request) {
-	p, ok := playerFromContext(r.Context())
-	if !ok {
-		writeInternal(w, "read current player", errors.New("no player in the request context"))
-		return
+func currentPlayer(logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := playerFromContext(r.Context())
+		if !ok {
+			writeInternal(w, logger, "read current player", errNoPlayer)
+			return
+		}
+		writeJSON(w, http.StatusOK, playerResponse{PlayerID: p.ID, Name: p.Name})
 	}
-	writeJSON(w, http.StatusOK, playerResponse{PlayerID: p.ID, Name: p.Name})
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {

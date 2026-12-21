@@ -40,11 +40,17 @@ func newHub() *hub { return &hub{rooms: make(map[*lobbies.Lobby]*room)} }
 // must call disconnect once when the connection ends.
 func (h *hub) join(lobby *lobbies.Lobby, p lobbies.Player, c *wsConn) (*room, int, error) {
 	r := h.acquire(lobby)
+	joined := false
+	defer func() {
+		if !joined { // also after a panic
+			h.release(r)
+		}
+	}()
 	seat, err := r.join(p, c)
 	if err != nil {
-		h.release(r)
 		return nil, 0, err
 	}
+	joined = true
 	return r, seat, nil
 }
 
@@ -108,7 +114,17 @@ func (r *room) join(p lobbies.Player, c *wsConn) (int, error) {
 		old.finish(nil, websocket.CloseNormalClosure)
 	}
 	r.conns[seat] = c
+	told := false
+	defer func() {
+		if !told {
+			// After a panic nobody will call disconnect, and a seat that stays
+			// connected would keep the lobby forever.
+			delete(r.conns, seat)
+			_ = r.lobby.SetConnected(seat, false)
+		}
+	}()
 	r.broadcast()
+	told = true
 	return seat, nil
 }
 

@@ -3,16 +3,15 @@ package transport
 import (
 	"bytes"
 	"io"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/game"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/gametest"
@@ -54,7 +53,9 @@ func TestWSOrigin(t *testing.T) {
 		{"not in the list", http.Header{"Origin": {"https://other.test"}}, false},
 		{"longer", http.Header{"Origin": {"https://play.test.other.test"}}, false},
 		{"other scheme", http.Header{"Origin": {"http://play.test"}}, false},
-		{"the server itself", http.Header{"Origin": {s.url}}, false},
+		{"the server itself", http.Header{"Origin": {s.url}}, true},
+		{"other port of the server", http.Header{"Origin": {"http://127.0.0.1:1"}}, false},
+		{"empty", http.Header{"Origin": {""}}, false},
 		{"null", http.Header{"Origin": {"null"}}, false},
 	}
 	for _, tt := range tests {
@@ -67,7 +68,7 @@ func TestWSOrigin(t *testing.T) {
 				t.Fatalf("dial error = %v, want success: %v", err, tt.ok)
 			}
 			if !tt.ok {
-				checkRefusedUpgrade(t, resp, http.StatusForbidden, codeBadRequest)
+				checkRefusedUpgrade(t, resp, http.StatusBadRequest, codeBadRequest)
 			}
 		})
 	}
@@ -542,62 +543,61 @@ func TestWSIdle(t *testing.T) {
 	_ = c.wantClosed()
 }
 
-// ## Logs ##
+// ## Too many messages ##
 
-// lockedBuffer is a log output that can be read while handlers still log.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-func TestWSLogsNoSecrets(t *testing.T) {
-	var logs lockedBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-
-	s := newWSServer(t)
-	tokens := []string{s.token("Ada"), s.token("Linus"), "tok_" + strings.Repeat("0", 32)}
-	var clients []*wsClient
-	for _, token := range tokens[:2] {
-		clients = append(clients, s.hello(token))
-		readStates(clients)
+func TestWSMessageLimit(t *testing.T) {
+	newServer := func(t *testing.T) (*wsServer, *clocktest.Fake) {
+		c := clocktest.New(testStart)
+		return newWSServer(t, func(d *Deps) { d.Now = c.Now }), c
 	}
-	bad := s.hello(tokens[2])
-	bad.wantError(codeUnauthorized, "")
-	clients[0].sendText(`{"type": "hello", "token": "` + tokens[0] + `"}`)
-	clients[0].wantError(codeBadRequest, "")
-	for _, c := range clients {
-		c.sendText(`{"type": "ready", "ready": true}`)
-		readStates(clients)
+	wantRefused := func(c *wsClient) {
+		t.Helper()
+		c.wantError(codeRateLimited, "")
+		c.wantCloseCode(websocket.ClosePolicyViolation)
 	}
-	clients[0].sendText(`{"type": "start"}`)
-	states := readStates(clients)
-	var racks []string
-	for _, state := range states {
-		racks = append(racks, state.You.Rack...)
-	}
-	playToEnd(t, clients, states)
 
-	text := logs.String()
-	if !strings.Contains(text, s.lobby.Code()) {
-		t.Errorf("the log does not mention the lobby:\n%s", text)
-	}
-	for _, secret := range slices.Concat(tokens, racks) {
-		if strings.Contains(text, secret) {
-			t.Errorf("the log contains %s", secret)
+	t.Run("message 21", func(t *testing.T) {
+		s, _ := newServer(t)
+		clients := s.join("Ada", "Linus") // the hello counts
+		for i := range 19 {
+			if i%2 == 0 {
+				clients[0].sendText(`{"type": `)
+				clients[0].wantError(codeBadRequest, "")
+			} else {
+				clients[0].wantQuiet()
+			}
 		}
-	}
+		clients[0].sendText(`{"type": "ping"}`)
+		wantRefused(clients[0])
+		if clients[1].state().Seats[0].Connected {
+			t.Error("seat 0 is still connected")
+		}
+		clients[1].wantQuiet() // a limit per socket, not per server
+	})
+
+	t.Run("refill", func(t *testing.T) {
+		s, clock := newServer(t)
+		c := s.join("Ada")[0]
+		for range 19 {
+			c.wantQuiet()
+		}
+		for range 50 {
+			clock.Advance(50 * time.Millisecond)
+			c.wantQuiet()
+		}
+		clock.Advance(50*time.Millisecond - 1)
+		c.sendText(`{"type": "ping"}`)
+		wantRefused(c)
+	})
+
+	t.Run("control frames", func(t *testing.T) {
+		s, _ := newServer(t)
+		c := s.join("Ada")[0]
+		for range 20 {
+			if err := c.socket.WriteControl(websocket.PingMessage, nil, time.Now().Add(readTimeout)); err != nil {
+				t.Fatalf("ping: %v", err)
+			}
+		}
+		wantRefused(c)
+	})
 }

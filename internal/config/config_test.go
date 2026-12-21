@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// fullFile still has the timeout of older files, which is ignored.
 const fullFile = `http_config:
   listen_host: "127.0.0.1"
   listen_port: 4000
@@ -42,34 +43,51 @@ func TestLoad(t *testing.T) {
 		{
 			name: "missing file gives defaults",
 			path: missing,
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30, AllowedOrigins: defaultOrigins}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, AllowedOrigins: defaultOrigins}},
 		},
 		{
 			name: "empty file gives defaults",
 			path: writeFile(t, ""),
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, Timeout: 30, AllowedOrigins: defaultOrigins}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, AllowedOrigins: defaultOrigins}},
 		},
 		{
 			name: "full file",
 			path: writeFile(t, fullFile),
 			want: Config{HTTPConfig: HTTPConfig{
-				ListenHost: "127.0.0.1", ListenPort: 4000, Timeout: 10,
+				ListenHost: "127.0.0.1", ListenPort: 4000,
 				AllowedOrigins: []string{"https://file.test", "https://file2.test"},
 			}},
 		},
 		{
 			name: "partial file keeps the other defaults",
 			path: writeFile(t, "http_config:\n  listen_port: 4000\n"),
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 4000, Timeout: 30, AllowedOrigins: defaultOrigins}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 4000, AllowedOrigins: defaultOrigins}},
 		},
 		{
-			name: "origins with spaces, slashes and empty entries",
+			name: "origins with spaces, slashes, upper case and empty entries",
 			path: missing,
-			env:  map[string]string{"RQ_ALLOWED_ORIGINS": " https://a.test/ ,, http://b.test:8080, "},
+			env:  map[string]string{"RQ_ALLOWED_ORIGINS": " https://A.test/ ,, http://b.test:8080, HTTP://[::1]:80"},
 			want: Config{HTTPConfig: HTTPConfig{
-				ListenPort: 3000, Timeout: 30,
-				AllowedOrigins: []string{"https://a.test", "http://b.test:8080"},
+				ListenPort:     3000,
+				AllowedOrigins: []string{"https://a.test", "http://b.test:8080", "http://[::1]:80"},
 			}},
+		},
+		{
+			name: "trusted proxy",
+			path: missing,
+			env:  map[string]string{"RQ_TRUST_PROXY": "1"},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, AllowedOrigins: defaultOrigins, TrustProxy: true}},
+		},
+		{
+			name: "no trusted proxy",
+			path: missing,
+			env:  map[string]string{"RQ_TRUST_PROXY": "0"},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, AllowedOrigins: defaultOrigins}},
+		},
+		{
+			name: "the file can't trust a proxy",
+			path: writeFile(t, "http_config:\n  trust_proxy: true\n  trustproxy: true\n"),
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 3000, AllowedOrigins: defaultOrigins}},
 		},
 		{
 			name: "environment wins over the file",
@@ -84,7 +102,7 @@ func TestLoad(t *testing.T) {
 			},
 			want: Config{
 				HTTPConfig: HTTPConfig{
-					ListenHost: "0.0.0.0", ListenPort: 5000, Timeout: 10,
+					ListenHost: "0.0.0.0", ListenPort: 5000,
 					AllowedOrigins: []string{"https://env.test"},
 				},
 				Redis: RedisConfig{Addr: "redis.test:6379", Password: "test-password", DB: 2},
@@ -94,7 +112,7 @@ func TestLoad(t *testing.T) {
 			name: "environment without a file",
 			path: missing,
 			env:  map[string]string{"RQ_LISTEN_PORT": "5000"},
-			want: Config{HTTPConfig: HTTPConfig{ListenPort: 5000, Timeout: 30, AllowedOrigins: defaultOrigins}},
+			want: Config{HTTPConfig: HTTPConfig{ListenPort: 5000, AllowedOrigins: defaultOrigins}},
 		},
 	}
 	for _, tt := range tests {
@@ -110,6 +128,22 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestLoadRefusesOrigins(t *testing.T) {
+	for _, origin := range []string{
+		"*", "null", "a.test", "ftp://a.test", "https://", "https://a.test/path", "https://a.test//",
+		"https://a.test?q", "https://*.a.test", "https://user@a.test", "https://a.test:", "https://a.test:port",
+		"https://a.test https://b.test",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			env := map[string]string{"RQ_ALLOWED_ORIGINS": "https://ok.test," + origin}
+			_, err := Load(filepath.Join(t.TempDir(), "config.yaml"), getenv(env))
+			if err == nil || !strings.Contains(err.Error(), "RQ_ALLOWED_ORIGINS") {
+				t.Errorf("Load error = %v, want it to name RQ_ALLOWED_ORIGINS", err)
+			}
+		})
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -117,6 +151,8 @@ func TestLoadErrors(t *testing.T) {
 		env  map[string]string
 		want string // part of the error
 	}{
+		{"wildcard origin in file", writeFile(t, "http_config:\n  allowed_origins: ['*']\n"), nil, "allowed_origins"},
+		{"trust proxy not 0 or 1", writeFile(t, ""), map[string]string{"RQ_TRUST_PROXY": "true"}, "RQ_TRUST_PROXY"},
 		{"unreadable file", t.TempDir(), nil, "read config"},
 		{"bad YAML", writeFile(t, "http_config: ["), nil, "parse config"},
 		{"port in file out of range", writeFile(t, "http_config:\n  listen_port: 0\n"), nil, "listen_port"},

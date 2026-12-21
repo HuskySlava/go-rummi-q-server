@@ -1,43 +1,53 @@
 package transport
 
 import (
-	"errors"
-	"go-rummi-q-server/internal/config"
+	"context"
+	"log/slog"
+	"net"
 	"net/http"
-	"strconv"
 	"time"
 )
 
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("X-XSS-Protection", "1; mode=block")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'")
-		w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
-		next.ServeHTTP(w, r)
-	})
+// newServer returns a server that slow or greedy clients can't tie up. It has no
+// WriteTimeout, which would cut the WebSockets: they set a deadline per write.
+func newServer(handler http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
 }
 
-// StartServer serves the API until the server fails or is closed.
-func StartServer(httpConfig config.HTTPConfig, deps Deps) error {
-	mux := NewRouter(deps)
+// Serve serves the API on ln until ctx ends. Then it accepts nothing new, tells
+// all WebSockets that it goes away, and waits for what is still running, but not
+// longer than grace. It returns an error only if serving failed before that.
+func Serve(ctx context.Context, ln net.Listener, grace time.Duration, deps Deps) error {
+	router := NewRouter(deps)
+	srv := newServer(router, deps.Logger)
+	srv.RegisterOnShutdown(router.sockets.closeAll)
 
-	securedMux := securityHeaders(mux)
-
-	addr := httpConfig.ListenHost + ":" + strconv.Itoa(httpConfig.ListenPort)
-
-	srv := &http.Server{
-		Addr:         addr,
-		Handler:      securedMux,
-		ReadTimeout:  time.Duration(httpConfig.Timeout) * time.Second,
-		WriteTimeout: time.Duration(httpConfig.Timeout) * time.Second,
-	}
-
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
 		return err
+	case <-ctx.Done():
 	}
 
+	deps.Logger.Info("Shutting down")
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
+	defer cancel()
+	// Shutdown first: a request that it waits for may still become a socket.
+	err := srv.Shutdown(ctx)
+	if socketsErr := router.sockets.wait(ctx); err == nil {
+		err = socketsErr
+	}
+	if err != nil {
+		deps.Logger.Warn("Shutdown took too long, closing what is left", "error", err)
+		_ = srv.Close() // there is nobody left to tell
+	}
 	return nil
 }

@@ -2,6 +2,7 @@ package lobbies
 
 import (
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -53,7 +54,9 @@ type Info struct {
 type Lobby struct {
 	// These never change.
 	code        string
+	creator     string // a player id, for the limit per player
 	turnSeconds int
+	logger      *slog.Logger
 	clock       clock.Clock
 	readRandom  func([]byte) error
 	onClosed    func(*Lobby) // called without mu after the lobby closed itself

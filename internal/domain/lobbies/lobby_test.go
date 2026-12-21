@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/store"
 )
@@ -26,7 +28,19 @@ func newTestManager() (*Manager, *clocktest.Fake) {
 
 func newThinkingManager(think ThinkTime) (*Manager, *clocktest.Fake) {
 	c := newClock()
-	return NewManager(c, rand.NewChaCha8([32]byte{1}), think, store.NewMemory()), c
+	return newManager(c, rand.NewChaCha8([32]byte{1}), think), c
+}
+
+// newManager returns a manager with a store of its own that logs nothing.
+func newManager(c clock.Clock, random io.Reader, think ThinkTime) *Manager {
+	return NewManager(c, random, think, store.NewMemory(), slog.New(slog.DiscardHandler))
+}
+
+// captureLogs returns what the lobby logs from now on.
+func captureLogs(l *Lobby) *bytes.Buffer {
+	var logs bytes.Buffer
+	l.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	return &logs
 }
 
 func player(i int) Player {
@@ -36,7 +50,7 @@ func player(i int) Player {
 // newLobby returns a lobby with humans in its first seats.
 func newLobby(t *testing.T, m *Manager, turnSeconds, humans int) *Lobby {
 	t.Helper()
-	l, err := m.Create(turnSeconds)
+	l, err := m.Create(player(0).ID, turnSeconds)
 	if err != nil {
 		t.Fatalf("create lobby: %v", err)
 	}
@@ -343,7 +357,7 @@ func TestStart(t *testing.T) {
 
 func TestStartWithoutRandom(t *testing.T) {
 	// Enough for the code, not for the seed of the game.
-	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)), ThinkTime{}, store.NewMemory())
+	m := newManager(newClock(), bytes.NewReader(make([]byte, codeLength)), ThinkTime{})
 	l := newLobby(t, m, 60, 2)
 	readyAll(t, l)
 	checkUnchanged(t, l, func() {

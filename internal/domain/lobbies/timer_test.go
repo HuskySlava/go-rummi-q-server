@@ -2,15 +2,17 @@ package lobbies
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go-rummi-q-server/internal/clock/clocktest"
+	"go-rummi-q-server/internal/domain/bot"
 	"go-rummi-q-server/internal/domain/game"
 	"go-rummi-q-server/internal/gametest"
-	"go-rummi-q-server/internal/store"
 )
 
 // timed is a lobby on its own, with the clock it runs on.
@@ -560,14 +562,58 @@ func TestReconnectCancelsTheRemoval(t *testing.T) {
 
 func TestRefusedCodeLeavesNoTimer(t *testing.T) {
 	c := newClock()
-	m := NewManager(c, zeroReader{}, ThinkTime{}, store.NewMemory()) // every code is the same
-	if _, err := m.Create(0); err != nil {
+	m := newManager(c, zeroReader{}, ThinkTime{}) // every code is the same
+	if _, err := m.Create("p_0", 0); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Create(0)
+	_, err := m.Create("p_0", 0)
 	checkRefused(t, err, CodeInternal, "")
 	if got := c.Pending(); got != 1 {
 		t.Errorf("%d timers for one lobby", got)
+	}
+}
+
+// ## Panics ##
+
+func TestPanicInATimerRemovesTheLobby(t *testing.T) {
+	g := startWithBots(t, ThinkTime{}, 60, 1, 1)
+	logs := captureLogs(g.Lobby)
+	other := newLobby(t, g.m, 0, 1)
+	var notified []*Lobby
+	g.m.SetNotify(func(l *Lobby) { notified = append(notified, l) })
+
+	g.drawUntil(0)
+	notified = nil
+	g.Lobby.move = func(bot.View, *rand.Rand) bot.Action { panic("test panic") }
+	g.do(g.Draw(0))
+	g.c.Advance(0)
+
+	if _, ok := g.m.Get(g.Code()); ok || !g.Closed() {
+		t.Error("the broken lobby is still there")
+	}
+	if !slices.Equal(notified, []*Lobby{g.Lobby}) {
+		t.Errorf("%d calls of notify, want one for the broken lobby", len(notified))
+	}
+	if text := logs.String(); !strings.Contains(text, "test panic") || !strings.Contains(text, "timer_test.go") {
+		t.Errorf("the log lacks the panic or its stack: %q", text)
+	}
+	if _, ok := g.m.Get(other.Code()); !ok || other.Closed() {
+		t.Error("another lobby is gone")
+	}
+}
+
+func TestPanicAfterATimeoutKeepsTheLobby(t *testing.T) {
+	g := startTimed(t, 60, 2)
+	logs := captureLogs(g.Lobby)
+	g.m.SetNotify(func(*Lobby) { panic("test panic") })
+	turn := g.turn()
+	g.advance(60 * time.Second)
+	g.wantTimeout(turn)
+	g.advance(60 * time.Second) // the next timer still works
+	g.wantTimeout(1 - turn)
+	g.wantOpen()
+	if got := strings.Count(logs.String(), `"panic":"test panic"`); got != 2 {
+		t.Errorf("%d panics in the log, want 2", got)
 	}
 }
 

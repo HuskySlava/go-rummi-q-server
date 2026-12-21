@@ -7,16 +7,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-
-	"go-rummi-q-server/internal/store"
 )
 
 func TestCreateAndGet(t *testing.T) {
 	m, _ := newTestManager()
 	seen := make(map[string]bool)
 	for _, turnSeconds := range []int{0, 30, 60, 120} {
-		l, err := m.Create(turnSeconds)
+		l, err := m.Create("p_0", turnSeconds)
 		if err != nil {
 			t.Fatalf("Create(%d): %v", turnSeconds, err)
 		}
@@ -46,7 +45,7 @@ func TestCreateAndGet(t *testing.T) {
 func TestCreateRefusesTurnSeconds(t *testing.T) {
 	m, _ := newTestManager()
 	for _, turnSeconds := range []int{-1, 1, 45, 90, 121} {
-		_, err := m.Create(turnSeconds)
+		_, err := m.Create("p_0", turnSeconds)
 		checkRefused(t, err, CodeBadRequest, "")
 	}
 }
@@ -59,9 +58,9 @@ func TestCreateCodes(t *testing.T) {
 		[]byte{255, 248, 247, 31, 30, 0},
 		[]byte{1, 2, 3, 4, 5, 6},
 	)
-	m := NewManager(newClock(), bytes.NewReader(script), ThinkTime{}, store.NewMemory())
+	m := newManager(newClock(), bytes.NewReader(script), ThinkTime{})
 	for _, want := range []string{"ABCDEF", "9A9ABC"} {
-		l, err := m.Create(0)
+		l, err := m.Create("p_0", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +70,7 @@ func TestCreateCodes(t *testing.T) {
 	}
 
 	// The script is over.
-	_, err := m.Create(0)
+	_, err := m.Create("p_0", 0)
 	checkRefused(t, err, CodeInternal, "")
 	if !errors.Is(err, io.EOF) {
 		t.Errorf("error %v does not wrap the cause", err)
@@ -86,12 +85,88 @@ func (zeroReader) Read(p []byte) (int, error) {
 }
 
 func TestCreateGivesUp(t *testing.T) {
-	m := NewManager(newClock(), zeroReader{}, ThinkTime{}, store.NewMemory())
-	if _, err := m.Create(0); err != nil {
+	m := newManager(newClock(), zeroReader{}, ThinkTime{})
+	if _, err := m.Create("p_0", 0); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Create(0)
+	_, err := m.Create("p_0", 0)
 	checkRefused(t, err, CodeInternal, "")
+}
+
+func wantTooMany(t *testing.T, m *Manager, playerID string) {
+	t.Helper()
+	if _, err := m.Create(playerID, 0); !errors.Is(err, ErrTooManyLobbies) {
+		t.Errorf("create a lobby for %s: error = %v, want ErrTooManyLobbies", playerID, err)
+	}
+}
+
+func TestLobbiesPerPlayer(t *testing.T) {
+	m, c := newTestManager()
+	create := func(playerID string) *Lobby {
+		t.Helper()
+		l, err := m.Create(playerID, 0)
+		must(t, err)
+		return l
+	}
+	var open []*Lobby
+	for range 5 {
+		open = append(open, create("p_0"))
+	}
+	wantTooMany(t, m, "p_0")
+	create("p_1") // others are not affected
+
+	// Every way to end a lobby frees one place, and only one.
+	m.Remove(open[0].Code())
+	m.Remove(open[0].Code())
+	m.forget(open[0])
+	create("p_0")
+	wantTooMany(t, m, "p_0")
+
+	mustJoin(t, open[1], 7, 0)
+	must(t, open[1].Leave(0))
+	create("p_0")
+	wantTooMany(t, m, "p_0")
+
+	c.Advance(idleLimit) // nobody ever joined the others
+	if len(m.lobbies) != 0 || len(m.created) != 0 {
+		t.Errorf("%d lobbies and %d creators left, want none", len(m.lobbies), len(m.created))
+	}
+	create("p_0")
+}
+
+func TestLobbiesPerPlayerInParallel(t *testing.T) {
+	m, _ := newTestManager()
+	var created atomic.Int32
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if _, err := m.Create("p_0", 0); err == nil {
+				created.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := created.Load(); got != 5 {
+		t.Errorf("%d lobbies created, want 5", got)
+	}
+}
+
+func TestLobbiesInTotal(t *testing.T) {
+	m, _ := newTestManager()
+	var last *Lobby
+	for i := range 5000 {
+		l, err := m.Create(player(i/5).ID, 0)
+		if err != nil {
+			t.Fatalf("lobby %d: %v", i+1, err)
+		}
+		last = l
+	}
+	wantTooMany(t, m, "p_new")
+	m.Remove(last.Code())
+	if _, err := m.Create("p_new", 0); err != nil {
+		t.Errorf("create after a removal: %v", err)
+	}
+	wantTooMany(t, m, "p_new")
 }
 
 func TestRemove(t *testing.T) {
@@ -121,7 +196,7 @@ func TestRemove(t *testing.T) {
 }
 
 func TestClosedLobbyLeavesANewerOneAlone(t *testing.T) {
-	m := NewManager(newClock(), zeroReader{}, ThinkTime{}, store.NewMemory()) // every code is the same
+	m := newManager(newClock(), zeroReader{}, ThinkTime{}) // every code is the same
 	old := newLobby(t, m, 0, 1)
 	m.Remove(old.Code())
 	newer := newLobby(t, m, 0, 1)
@@ -157,7 +232,7 @@ func TestConcurrentUse(t *testing.T) {
 		wg.Go(func() {
 			// Lobbies that close themselves while others are created.
 			for range 20 {
-				other, err := m.Create(0)
+				other, err := m.Create(player(i).ID, 0)
 				if err != nil {
 					t.Errorf("create: %v", err)
 					return

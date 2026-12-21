@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -14,7 +15,7 @@ type playerKey struct{}
 
 // auth lets a request through only with a valid token, and puts its player in
 // the request context.
-func auth(svc *players.Service, next http.HandlerFunc) http.HandlerFunc {
+func auth(svc *players.Service, logger *slog.Logger, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := svc.Authenticate(r.Context(), bearerToken(r))
 		if errors.Is(err, players.ErrUnauthorized) {
@@ -23,7 +24,7 @@ func auth(svc *players.Service, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			writeInternal(w, "authenticate player", err)
+			writeInternal(w, logger, "authenticate player", err)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), playerKey{}, p)))

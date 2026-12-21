@@ -1,6 +1,6 @@
 # Rummi Q performance
 
-What the hot paths cost, and what was done about it. The machine is left out on purpose: compare the columns with each other, not with numbers from elsewhere.
+What the hot paths cost, and what was done about it. The machine is left out on purpose: don't compare the numbers with others from elsewhere.
 
 ## Measure
 On an idle machine, without the race detector:
@@ -17,9 +17,15 @@ go test -run '^$' -bench . -benchmem -count=10 ./internal/domain/...
 | `BenchmarkBotMove` | The positions of 20 whole games between bots, one after the other. `slowest-ns` is the slowest of them |
 
 ## Numbers
-Go 1.25.4. **These were taken with the race detector on**, by running the benchmarks from inside a test, not with the command above. So the times are too high, and only good to compare before with after. They are medians of 5 runs, for `BotMove` of 3.
+**These are provisional: the command above has not been run yet.** The environment where this was written only allowed `go vet ./...`, `go build ./...` and `go test -race ./...`, and refused `go test -bench`. So a temporary test, which is not in the repo, called the same benchmarks with `testing.Benchmark` under `go test -race ./...`, while the tests of other packages ran too. The command above can't reproduce the table. Replace it with the medians of a real run.
 
-| Benchmark | ns/op before | ns/op after | B/op before | B/op after | allocs/op before | allocs/op after |
+Until then:
+- **The allocations are the evidence for the changes below.** The race detector adds none of its own to them that we know of, but a run without it has not confirmed that.
+- **The times are not evidence**, not even as a ratio. The race detector slows down every memory access, and some code much more than other code.
+
+Go 1.25.4, medians of 5 runs, for `BotMove` of 3. "Before" is the code without the changes below, but with the options for a tiny game and the tile's number in the pool already there.
+
+| Benchmark | ns/op before (race) | ns/op after (race) | B/op before | B/op after | allocs/op before | allocs/op after |
 |---|---:|---:|---:|---:|---:|---:|
 | `Classify/run` | 224 | 230 | 0 | 0 | 0 | 0 |
 | `Classify/group` | 453 | 322 | 0 | 0 | 0 | 0 |
@@ -37,4 +43,11 @@ Go 1.25.4. **These were taken with the race detector on**, by running the benchm
 - A group is checked by comparing its tiles, at most 4, without a map.
 
 ## Bots
-A bot moves while its lobby is locked, so a move must take less than 50 ms. The slowest of the 19,855 positions in the bots' soak test took 2.3 ms, with the race detector on. So the limit of a search stays at 10,000 steps (`maxNodes` in `internal/domain/bot/search.go`). It counts steps and not time, because the same position must always give the same move.
+A bot moves while its lobby is locked, so a move must take less than 50 ms. Neither of these times was taken without the race detector, for the reason above:
+
+| Positions | Slowest move (race) |
+|---|---:|
+| The 20 games of `BenchmarkBotMove`, its `slowest-ns` | 1.6 ms |
+| All 200 games of the bots' soak test, 19,855 positions | 2.3 ms |
+
+The second one also came from the temporary test: the benchmark covers only the 20 games. The race detector only adds work, so a move without it should be faster, and 2.3 ms is already far below 50 ms. So the limit of a search stays at 10,000 steps (`maxNodes` in `internal/domain/bot/search.go`). It counts steps and not time, because the same position must always give the same move.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go-rummi-q-server/internal/clock"
+	"go-rummi-q-server/internal/domain/bot"
 	"go-rummi-q-server/internal/domain/game"
 )
 
@@ -56,6 +57,8 @@ type Lobby struct {
 	readRandom  func([]byte) error
 	onClosed    func(*Lobby) // called without mu after the lobby closed itself
 	onTimed     func(*Lobby) // called without mu after a change made by the timer
+	think       ThinkTime
+	move        func(bot.View, *rand.Rand) bot.Action // bot.Move outside of tests
 
 	mu            sync.Mutex // guards everything below
 	status        Status
@@ -63,6 +66,8 @@ type Lobby struct {
 	host          int             // noSeat without a human
 	game          *game.Game      // nil while waiting
 	turnStartedAt time.Time       // only valid while playing
+	botThink      time.Duration   // from turnStartedAt; only valid in a bot's turn
+	botRandom     *rand.Rand      // for the bots; nil while waiting
 	idleSince     time.Time       // zero while a human is connected
 	timer         clock.Timer     // for the next event; nil if there is none
 	version       int             // only raised by changed
@@ -280,6 +285,22 @@ func (l *Lobby) Rematch(by int) error {
 func (l *Lobby) Play(seat int, table [][]string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.play(seat, table)
+}
+
+// Draw takes a tile for the seat, or passes when the pool is empty.
+func (l *Lobby) Draw(seat int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.draw(seat)
+}
+
+// ## helpers ##
+
+// All helpers but leave, open and close need mu to be held.
+
+// play does the work of Play.
+func (l *Lobby) play(seat int, table [][]string) error {
 	if err := l.checkTurn(seat); err != nil {
 		return err
 	}
@@ -302,10 +323,8 @@ func (l *Lobby) Play(seat int, table [][]string) error {
 	return nil
 }
 
-// Draw takes a tile for the seat, or passes when the pool is empty.
-func (l *Lobby) Draw(seat int) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// draw does the work of Draw.
+func (l *Lobby) draw(seat int) error {
 	if err := l.checkTurn(seat); err != nil {
 		return err
 	}
@@ -315,10 +334,6 @@ func (l *Lobby) Draw(seat int) error {
 	l.moved()
 	return nil
 }
-
-// ## helpers ##
-
-// All helpers but leave, open and close need mu to be held.
 
 // leave does the work of Leave, and reports whether no human is left.
 func (l *Lobby) leave(seat int) (empty bool, err error) {
@@ -391,24 +406,37 @@ func (l *Lobby) lowestHuman() int {
 
 // newGame deals a game to the taken seats. If it fails, nothing has changed.
 func (l *Lobby) newGame() error {
-	var seed [32]byte
-	if err := l.readRandom(seed[:]); err != nil {
-		return internalError(fmt.Errorf("read game seed: %w", err))
+	// The bots get a seed of their own, so that the shuffle stays out of their
+	// reach.
+	var gameSeed, botSeed [32]byte
+	for _, seed := range [][]byte{gameSeed[:], botSeed[:]} {
+		if err := l.readRandom(seed); err != nil {
+			return internalError(fmt.Errorf("read game seed: %w", err))
+		}
 	}
-	g, err := game.New(l.taken(), rand.New(rand.NewChaCha8(seed)))
+	g, err := game.New(l.taken(), rand.New(rand.NewChaCha8(gameSeed)))
 	if err != nil {
 		return internalError(err)
 	}
 	l.game = g
+	l.botRandom = rand.New(rand.NewChaCha8(botSeed))
 	l.status = StatusPlaying
-	l.turnStartedAt = l.clock.Now()
+	l.startTurn()
 	l.changed()
 	return nil
 }
 
+// startTurn sets the times of a new turn.
+func (l *Lobby) startTurn() {
+	l.turnStartedAt = l.clock.Now()
+	if l.seats[l.game.TurnSeat()].bot {
+		l.botThink = l.think.pick(l.botRandom)
+	}
+}
+
 // moved updates the lobby after an accepted move or a timeout.
 func (l *Lobby) moved() {
-	l.turnStartedAt = l.clock.Now()
+	l.startTurn()
 	if _, over := l.game.Result(); over {
 		l.status = StatusFinished
 	}

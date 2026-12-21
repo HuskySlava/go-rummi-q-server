@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"strings"
 	"sync"
+	"time"
 
 	"go-rummi-q-server/internal/clock"
+	"go-rummi-q-server/internal/domain/bot"
 )
 
 const (
@@ -23,9 +26,30 @@ const (
 	maxCodeAttempts = 10
 )
 
+// ThinkTime is the range of time that a bot waits before it moves. The zero
+// ThinkTime means that it moves at once.
+type ThinkTime struct {
+	Min, Max time.Duration
+}
+
+// DefaultThinkTime returns the range for real games: long enough to follow what
+// the bots do.
+func DefaultThinkTime() ThinkTime {
+	return ThinkTime{Min: 700 * time.Millisecond, Max: 1800 * time.Millisecond}
+}
+
+// pick returns a random time in the range, both ends included.
+func (t ThinkTime) pick(r *rand.Rand) time.Duration {
+	if t.Max <= t.Min {
+		return t.Min
+	}
+	return t.Min + time.Duration(r.Int64N(int64(t.Max-t.Min)+1))
+}
+
 // Manager creates lobbies and finds them by code. It is safe for concurrent use.
 type Manager struct {
 	clock clock.Clock
+	think ThinkTime
 
 	randomMu sync.Mutex // guards random
 	random   io.Reader
@@ -37,14 +61,14 @@ type Manager struct {
 
 // NewManager returns a Manager without lobbies. Lobby codes and shuffles come
 // from random, so it must be crypto/rand outside of tests. It needs no locking
-// of its own.
-func NewManager(c clock.Clock, random io.Reader) *Manager {
-	return &Manager{clock: c, random: random, lobbies: make(map[string]*Lobby)}
+// of its own. Bots wait for a time in the range of think before they move.
+func NewManager(c clock.Clock, random io.Reader, think ThinkTime) *Manager {
+	return &Manager{clock: c, random: random, think: think, lobbies: make(map[string]*Lobby)}
 }
 
 // SetNotify sets the function to call after every change that a lobby's timer
-// has made: a timeout, a freed seat or the removal. It is called without any lock
-// held, so it may use the lobby and the manager.
+// has made: a timeout, the move of a bot, a freed seat or the removal. It is
+// called without any lock held, so it may use the lobby and the manager.
 func (m *Manager) SetNotify(fn func(*Lobby)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -71,6 +95,8 @@ func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
 			readRandom:  m.readRandom,
 			onClosed:    m.forget,
 			onTimed:     m.timed,
+			think:       m.think,
+			move:        bot.Move,
 			status:      StatusWaiting,
 			host:        noSeat,
 			idleSince:   m.clock.Now(),

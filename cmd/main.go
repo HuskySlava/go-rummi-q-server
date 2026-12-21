@@ -37,7 +37,7 @@ func main() {
 	}
 	deps := transport.Deps{
 		Players:        players.NewService(st),
-		Lobbies:        lobbies.NewManager(clock.Real(), rand.Reader),
+		Lobbies:        lobbies.NewManager(clock.Real(), rand.Reader, lobbies.DefaultThinkTime()),
 		AllowedOrigins: cfg.HTTPConfig.AllowedOrigins,
 	}
 

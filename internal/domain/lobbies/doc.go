@@ -9,5 +9,9 @@
 // raises the version and restarts the timer, and a timer that fires for an older
 // version does nothing.
 //
-// Lobby.View is the only way out for a rack, and it gives a seat only its own.
+// Bots: the timer also makes their moves, after a short time to think. A bot sees
+// what a human in its seat would, and its move goes through the same checks.
+//
+// Lobby.View is the only way out for a human's rack, and it gives a seat only its
+// own.
 package lobbies

@@ -12,18 +12,13 @@ import (
 	"time"
 
 	"go-rummi-q-server/internal/domain/lobbies"
-	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
 	"go-rummi-q-server/internal/store"
 )
 
 // getLeaderboard sends no token.
 func getLeaderboard(board Leaderboard) *httptest.ResponseRecorder {
-	h := NewRouter(Deps{
-		Players:     players.NewService(store.NewMemory()),
-		Lobbies:     newTestLobbies(),
-		Leaderboard: board,
-	})
+	h := newTestRouter(func(d *Deps) { d.Leaderboard = board })
 	return send(h, "GET", "/api/leaderboard", "", nil)
 }
 
@@ -126,7 +121,7 @@ func (s *slowResults) AddResult(ctx context.Context, r store.Result) error {
 func TestWSGameReachesTheLeaderboard(t *testing.T) {
 	results := &slowResults{Memory: store.NewMemory(), release: make(chan struct{}), added: make(chan struct{}, 2)}
 	s := newWSServer(t, func(d *Deps) {
-		d.Lobbies, _ = newReportingLobbies(results)
+		d.Lobbies, _ = newReportingLobbies(results, d.Logger)
 		d.Leaderboard = results
 	})
 	// Reads the final states while the store still hangs.

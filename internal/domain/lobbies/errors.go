@@ -16,12 +16,17 @@ const (
 	CodeNotFound       Code = "not_found"
 	CodeLobbyFull      Code = "lobby_full"
 	CodeGameInProgress Code = "game_in_progress"
+	CodeRateLimited    Code = "rate_limited"
 	CodeInternal       Code = "internal"
 	CodeNotHost        Code = "not_host"
 	CodeNotYourTurn    Code = "not_your_turn"
 	CodeNotReady       Code = "not_ready"
 	CodeInvalidPlay    Code = "invalid_play"
 )
+
+// ErrTooManyLobbies is returned by Manager.Create when the player or the whole
+// server has as many live lobbies as allowed.
+var ErrTooManyLobbies = refuse(CodeRateLimited, "There are too many open lobbies. Try again later.")
 
 // Error is a refused request. Code, Message and Detail are safe to send to the
 // client: they name no tiles. Detail is empty unless the code is CodeInvalidPlay.

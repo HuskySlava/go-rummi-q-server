@@ -2,7 +2,8 @@ package lobbies
 
 import (
 	"errors"
-	"log"
+	"fmt"
+	"runtime/debug"
 	"time"
 
 	"go-rummi-q-server/internal/domain/bot"
@@ -37,7 +38,7 @@ type event struct {
 
 // ## helpers ##
 
-// All helpers but onTimer and apply need mu to be held.
+// All helpers but onTimer, survives and apply need mu to be held.
 
 // changed must be called after every change, before mu is released. A change
 // without it would leave a timer that no longer does anything.
@@ -132,15 +133,36 @@ func (l *Lobby) deadline() (time.Time, bool) {
 // onTimer runs when the timer for e fires. The version is that of the lobby when
 // the timer was started.
 func (l *Lobby) onTimer(version int, e event) {
-	if !l.apply(version, e) {
+	var applied bool
+	if !l.survives(func() { applied = l.apply(version, e) }) {
+		// The lobby has no timer now, so nothing would ever go on or remove it.
+		l.close()
+		applied, e.kind = true, eventRemove
+	}
+	if !applied {
 		return
 	}
-	// These take other locks or wait, so ours must be released by now.
-	if e.kind == eventRemove {
-		l.onClosed(l)
-	}
-	l.onTimed(l)
-	l.ReportResults() // last, because the store may be slow
+	l.survives(func() {
+		// These take other locks or wait, so ours must be released by now.
+		if e.kind == eventRemove {
+			l.onClosed(l)
+		}
+		l.onTimed(l)
+		l.ReportResults() // last, because the store may be slow
+	})
+}
+
+// survives runs f and logs a panic in it. Without that, a panic on a timer's
+// goroutine would end the whole server. It reports whether f returned normally.
+func (l *Lobby) survives(f func()) (ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			l.logger.Error("Panic in the timer of a lobby",
+				"lobby", l.code, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+		}
+	}()
+	f()
+	return true
 }
 
 // apply makes the event happen. It reports false if the lobby has changed since
@@ -208,7 +230,8 @@ func (l *Lobby) botView(seat int) bot.View {
 func (l *Lobby) logRefusedBot(move string, err error) {
 	var refused *Error
 	if errors.As(err, &refused) {
-		log.Printf("Lobby %s: refused the %s of a bot: %s %s", l.code, move, refused.Code, refused.Detail)
+		l.logger.Error("Refused the move of a bot",
+			"lobby", l.code, "move", move, "code", refused.Code, "detail", refused.Detail)
 	}
 }
 

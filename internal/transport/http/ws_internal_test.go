@@ -2,19 +2,17 @@ package transport
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"go-rummi-q-server/internal/domain/lobbies"
-	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
-	"go-rummi-q-server/internal/store"
 )
 
 func TestDecodeProtocolExamples(t *testing.T) {
@@ -79,7 +77,7 @@ func isDone(c *wsConn) bool {
 }
 
 func TestSlowClientIsDisconnected(t *testing.T) {
-	lobby, err := newTestLobbies().Create(0)
+	lobby, err := newTestLobbies().Create("p_1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +85,11 @@ func TestSlowClientIsDisconnected(t *testing.T) {
 
 	// Nothing takes messages from the slow connection's buffer.
 	socket, slowClient := socketPair(t)
-	slow := newWSConn(socket, 1)
+	slow := newWSConn(socket, 1, slog.New(slog.DiscardHandler))
 	r.conns[0] = slow
 
 	socket, fastClient := socketPair(t)
-	fast := newWSConn(socket, sendBuffer)
+	fast := newWSConn(socket, sendBuffer, slog.New(slog.DiscardHandler))
 	go fast.writeLoop()
 	defer fast.wait()
 	r.conns[1] = fast
@@ -117,7 +115,7 @@ func TestSlowClientIsDisconnected(t *testing.T) {
 }
 
 func TestStaleConnectionCannotAct(t *testing.T) {
-	lobby, err := newTestLobbies().Create(0)
+	lobby, err := newTestLobbies().Create("p_1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +124,7 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	join := func() (*room, int, *wsConn) {
 		t.Helper()
 		socket, _ := socketPair(t)
-		c := newWSConn(socket, sendBuffer)
+		c := newWSConn(socket, sendBuffer, slog.New(slog.DiscardHandler))
 		r, seat, err := h.join(lobby, player, c)
 		if err != nil {
 			t.Fatalf("join: %v", err)
@@ -160,49 +158,30 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	}
 }
 
-// newTrackedServer is newWSServer with access to the handler. The returned
-// function waits until every WebSocket handler has returned, so a test needs no
-// waiting time.
-func newTrackedServer(t *testing.T) (*wsServer, *wsHandler, func()) {
+// newTrackedServer is newWSServer with access to the handler.
+func newTrackedServer(t *testing.T) (*wsServer, *wsHandler) {
 	t.Helper()
 	manager, clock := newTimedLobbies()
-	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: manager}
-	lobby, err := manager.Create(60)
+	deps := testDeps(manager)
+	deps.Now = quickClock()
+	lobby, err := manager.Create("p_host", 60)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	handler := newWSHandler(deps)
+	handler := newWSHandler(deps, nil)
 	manager.SetNotify(handler.hub.changed)
-	var running sync.WaitGroup
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(manager))
-	mux.HandleFunc("GET /api/lobbies/{code}/ws", func(w http.ResponseWriter, r *http.Request) {
-		running.Add(1)
-		defer running.Done()
-		handler.ServeHTTP(w, r)
-	})
-	server := httptest.NewServer(mux)
+	mux.Handle("GET /api/lobbies/{code}/ws", handler)
+	tracked, wait := trackHandlers(t, mux)
+	server := httptest.NewServer(tracked)
 	t.Cleanup(server.Close)
-
-	wait := func() {
-		t.Helper()
-		ended := make(chan struct{})
-		go func() {
-			running.Wait()
-			close(ended)
-		}()
-		select {
-		case <-ended:
-		case <-time.After(readTimeout):
-			t.Fatal("a handler is still running")
-		}
-	}
-	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock}, handler, wait
+	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock, wait: wait}, handler
 }
 
 func TestHubForgetsRooms(t *testing.T) {
-	s, handler, wait := newTrackedServer(t)
+	s, handler := newTrackedServer(t)
 	token := s.token("Ada")
 	replaced := s.hello(token)
 	replaced.state()
@@ -220,19 +199,22 @@ func TestHubForgetsRooms(t *testing.T) {
 		_ = c.socket.Close()
 	}
 
-	wait()
+	s.wait()
 	if len(handler.hub.rooms) != 0 {
 		t.Errorf("%d rooms, want 0", len(handler.hub.rooms))
+	}
+	if len(handler.sockets.open) != 0 {
+		t.Errorf("%d open sockets, want 0", len(handler.sockets.open))
 	}
 }
 
 func TestIdleLobbyLeavesNothingBehind(t *testing.T) {
-	s, handler, wait := newTrackedServer(t)
+	s, handler := newTrackedServer(t)
 	clients, _ := s.start("Ada", "Linus")
 	for _, c := range clients {
 		_ = c.socket.Close()
 	}
-	wait()
+	s.wait()
 
 	status := func() int {
 		t.Helper()
@@ -261,7 +243,7 @@ func TestIdleLobbyLeavesNothingBehind(t *testing.T) {
 
 func TestClosedLobbyClosesItsConnections(t *testing.T) {
 	manager := newTestLobbies()
-	lobby, err := manager.Create(0)
+	lobby, err := manager.Create("p_1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +254,7 @@ func TestClosedLobbyClosesItsConnections(t *testing.T) {
 	}
 
 	socket, client := socketPair(t)
-	c := newWSConn(socket, sendBuffer)
+	c := newWSConn(socket, sendBuffer, slog.New(slog.DiscardHandler))
 	go c.writeLoop()
 	r, seat, err := h.join(lobby, lobbies.Player{ID: "p_1", Name: "Ada"}, c)
 	if err != nil {

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"go-rummi-q-server/internal/store"
@@ -26,11 +27,11 @@ type leaderboardEntry struct {
 	Score int    `json:"score"`
 }
 
-func leaderboard(board Leaderboard) http.HandlerFunc {
+func leaderboard(board Leaderboard, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		top, err := board.Top(r.Context(), leaderboardSize)
 		if err != nil {
-			writeInternal(w, "read leaderboard", err)
+			writeInternal(w, logger, "read leaderboard", err)
 			return
 		}
 		entries := make([]leaderboardEntry, len(top)) // never nil, which would marshal to null

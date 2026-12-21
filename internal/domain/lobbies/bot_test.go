@@ -1,8 +1,6 @@
 package lobbies
 
 import (
-	"bytes"
-	"log"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -112,12 +110,8 @@ func TestChangeKeepsTheThinkTime(t *testing.T) {
 }
 
 func TestRefusedBotDraws(t *testing.T) {
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-
 	g := startWithBots(t, ThinkTime{}, 60, 1, 1)
+	logs := captureLogs(g.Lobby)
 	var seen bot.View
 	g.Lobby.move = func(view bot.View, _ *rand.Rand) bot.Action {
 		seen = view

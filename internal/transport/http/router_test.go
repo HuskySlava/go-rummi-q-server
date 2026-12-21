@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go-rummi-q-server/internal/clock/clocktest"
+	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/store"
 )
@@ -21,8 +24,24 @@ const (
 	jsonType     = "application/json"
 )
 
-func newTestRouter() http.Handler {
-	return NewRouter(Deps{Players: players.NewService(store.NewMemory()), Lobbies: newTestLobbies()})
+// testDeps returns what every router needs: a new store, no logs, and a time that
+// stands still.
+func testDeps(manager *lobbies.Manager) Deps {
+	return Deps{
+		Players: players.NewService(store.NewMemory()),
+		Lobbies: manager,
+		Logger:  slog.New(slog.DiscardHandler),
+		Now:     clocktest.New(testStart).Now,
+	}
+}
+
+// newTestRouter returns a new router. Each of configure may change its Deps.
+func newTestRouter(configure ...func(*Deps)) http.Handler {
+	deps := testDeps(newTestLobbies())
+	for _, f := range configure {
+		f(&deps)
+	}
+	return NewRouter(deps)
 }
 
 func send(h http.Handler, method, path, body string, header map[string]string) *httptest.ResponseRecorder {
@@ -280,7 +299,7 @@ func (failingStore) PlayerByToken(context.Context, string) (store.Player, error)
 func (failingStore) Top(context.Context, int) ([]store.Standing, error) { return nil, errStore }
 
 func TestStoreFails(t *testing.T) {
-	h := NewRouter(Deps{Players: players.NewService(failingStore{}), Lobbies: newTestLobbies()})
+	h := newTestRouter(func(d *Deps) { d.Players = players.NewService(failingStore{}) })
 	responses := map[string]*httptest.ResponseRecorder{
 		"create": postPlayer(h, `{"name": "Ada"}`),
 		"me":     getMe(h, "Bearer tok_"+strings.Repeat("0", 32)),

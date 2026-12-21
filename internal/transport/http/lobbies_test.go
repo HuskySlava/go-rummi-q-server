@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,6 @@ import (
 
 	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/lobbies"
-	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
 	"go-rummi-q-server/internal/store"
 )
@@ -21,13 +21,13 @@ import (
 var testStart = time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
 
 func newTimedLobbies() (*lobbies.Manager, *clocktest.Fake) {
-	return newReportingLobbies(store.NewMemory())
+	return newReportingLobbies(store.NewMemory(), slog.New(slog.DiscardHandler))
 }
 
 // newReportingLobbies returns a manager that reports to results.
-func newReportingLobbies(results lobbies.ResultStore) (*lobbies.Manager, *clocktest.Fake) {
+func newReportingLobbies(results lobbies.ResultStore, logger *slog.Logger) (*lobbies.Manager, *clocktest.Fake) {
 	c := clocktest.New(testStart)
-	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}, results), c
+	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}, results, logger), c
 }
 
 func newTestLobbies() *lobbies.Manager {
@@ -38,12 +38,18 @@ func newTestLobbies() *lobbies.Manager {
 // newLobbyRouter returns a router over the manager, and the token of a player.
 func newLobbyRouter(t *testing.T, manager *lobbies.Manager) (http.Handler, string) {
 	t.Helper()
-	h := NewRouter(Deps{Players: players.NewService(store.NewMemory()), Lobbies: manager})
+	h := NewRouter(testDeps(manager))
+	return h, newToken(t, h)
+}
+
+// newToken creates a player through the API.
+func newToken(t *testing.T, h http.Handler) string {
+	t.Helper()
 	token, _ := parseObject(t, postPlayer(h, `{"name": "Ada"}`).Body.String())["token"].(string)
 	if token == "" {
 		t.Fatal("player not created")
 	}
-	return h, token
+	return token
 }
 
 func postLobby(h http.Handler, token, body string) *httptest.ResponseRecorder {
@@ -100,7 +106,8 @@ func TestCreateLobbyUnauthorized(t *testing.T) {
 
 func TestCreateLobbyFails(t *testing.T) {
 	broken := iotest.ErrReader(errors.New("secret cause"))
-	manager := lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}, store.NewMemory())
+	manager := lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}, store.NewMemory(),
+		slog.New(slog.DiscardHandler))
 	h, token := newLobbyRouter(t, manager)
 	w := postLobby(h, token, `{}`)
 	checkError(t, w, http.StatusInternalServerError, codeInternal)
@@ -109,10 +116,33 @@ func TestCreateLobbyFails(t *testing.T) {
 	}
 }
 
+func TestTooManyLobbies(t *testing.T) {
+	manager := newTestLobbies()
+	h, token := newLobbyRouter(t, manager)
+	var code string
+	for i := range 5 {
+		w := postLobby(h, token, `{}`)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("lobby %d: status = %d, body %s", i+1, w.Code, w.Body)
+		}
+		code, _ = parseObject(t, w.Body.String())["code"].(string)
+	}
+	w := postLobby(h, token, `{}`)
+	checkError(t, w, http.StatusTooManyRequests, codeRateLimited)
+	if got := w.Header().Get("Retry-After"); got != "" {
+		t.Errorf("Retry-After = %q, but nobody knows when a lobby ends", got)
+	}
+
+	manager.Remove(code)
+	if w := postLobby(h, token, `{}`); w.Code != http.StatusCreated {
+		t.Errorf("after a removal: status = %d, want 201", w.Code)
+	}
+}
+
 func TestLobbyInfo(t *testing.T) {
 	manager := newTestLobbies()
 	h, _ := newLobbyRouter(t, manager)
-	lobby, err := manager.Create(60)
+	lobby, err := manager.Create("p_1", 60)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,13 +183,14 @@ func TestWriteLobbyError(t *testing.T) {
 		{&lobbies.Error{Code: lobbies.CodeNotFound, Message: "No."}, 404, "not_found"},
 		{&lobbies.Error{Code: lobbies.CodeLobbyFull, Message: "No."}, 409, "lobby_full"},
 		{&lobbies.Error{Code: lobbies.CodeGameInProgress, Message: "No."}, 409, "game_in_progress"},
+		{lobbies.ErrTooManyLobbies, 429, "rate_limited"},
 		{&lobbies.Error{Code: lobbies.CodeInternal, Message: "No."}, 500, "internal"},
 		{&lobbies.Error{Code: lobbies.CodeNotHost, Message: "No."}, 500, "internal"}, // WebSocket only
 		{errors.New("other"), 500, "internal"},
 	}
 	for _, tt := range tests {
 		w := httptest.NewRecorder()
-		writeLobbyError(w, "test", tt.err)
+		writeLobbyError(w, slog.New(slog.DiscardHandler), "test", tt.err)
 		checkError(t, w, tt.status, tt.code)
 	}
 }

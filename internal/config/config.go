@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -14,18 +15,24 @@ import (
 )
 
 const (
-	defaultPort    = 3000
-	defaultTimeout = 30
-	defaultOrigin  = "http://localhost:4200" // the Angular development server
+	defaultPort   = 3000
+	defaultOrigin = "http://localhost:4200" // the Angular development server
 )
 
-// HTTPConfig holds the settings of the HTTP server. Timeout is in seconds.
-// AllowedOrigins are the web pages that may open a WebSocket.
+// originPattern matches what browsers send: no path, and only ASCII hosts. It
+// allows no wildcard.
+var originPattern = regexp.MustCompile(`^https?://([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?$`)
+
+// HTTPConfig holds the settings of the HTTP server.
 type HTTPConfig struct {
-	ListenHost     string   `yaml:"listen_host"`
-	ListenPort     int      `yaml:"listen_port"`
-	Timeout        int      `yaml:"timeout"`
+	ListenHost string `yaml:"listen_host"`
+	ListenPort int    `yaml:"listen_port"`
+	// AllowedOrigins are the web pages that may use the API, in lower case.
 	AllowedOrigins []string `yaml:"allowed_origins"`
+	// TrustProxy says that every request comes through a proxy that sets the
+	// X-Forwarded headers. Only the environment sets it, because it depends on
+	// where the server runs.
+	TrustProxy bool `yaml:"-"`
 }
 
 // RedisConfig says how to reach Redis. An empty Addr means no Redis.
@@ -47,7 +54,6 @@ type Config struct {
 func Load(path string, getenv func(string) string) (*Config, error) {
 	cfg := &Config{HTTPConfig: HTTPConfig{
 		ListenPort:     defaultPort,
-		Timeout:        defaultTimeout,
 		AllowedOrigins: []string{defaultOrigin},
 	}}
 
@@ -65,7 +71,12 @@ func Load(path string, getenv func(string) string) (*Config, error) {
 	if v := getenv("RQ_ALLOWED_ORIGINS"); v != "" {
 		cfg.HTTPConfig.AllowedOrigins = strings.Split(v, ",")
 	}
-	cfg.HTTPConfig.AllowedOrigins = cleanOrigins(cfg.HTTPConfig.AllowedOrigins)
+	if cfg.HTTPConfig.AllowedOrigins, err = cleanOrigins(cfg.HTTPConfig.AllowedOrigins); err != nil {
+		return nil, err
+	}
+	if err := setBool(&cfg.HTTPConfig.TrustProxy, getenv, "RQ_TRUST_PROXY"); err != nil {
+		return nil, err
+	}
 	if err := setInt(&cfg.HTTPConfig.ListenPort, getenv, "RQ_LISTEN_PORT"); err != nil {
 		return nil, err
 	}
@@ -82,16 +93,35 @@ func Load(path string, getenv func(string) string) (*Config, error) {
 	return cfg, nil
 }
 
-// cleanOrigins brings origins into the form that browsers send, without a slash
-// at the end, and drops empty ones.
-func cleanOrigins(origins []string) []string {
+// cleanOrigins brings origins into the form that browsers send, in lower case and
+// without a slash at the end, and drops empty ones. It refuses what no browser
+// sends, because that would silently allow nothing.
+func cleanOrigins(origins []string) ([]string, error) {
 	var clean []string
 	for _, origin := range origins {
-		if origin = strings.TrimSuffix(strings.TrimSpace(origin), "/"); origin != "" {
-			clean = append(clean, origin)
+		origin = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(origin), "/"))
+		if origin == "" {
+			continue
 		}
+		if !originPattern.MatchString(origin) {
+			return nil, fmt.Errorf("allowed_origins (RQ_ALLOWED_ORIGINS): %q is not like https://example.com", origin)
+		}
+		clean = append(clean, origin)
 	}
-	return clean
+	return clean, nil
+}
+
+func setBool(dst *bool, getenv func(string) string, key string) error {
+	switch v := getenv(key); v {
+	case "":
+	case "0":
+		*dst = false
+	case "1":
+		*dst = true
+	default:
+		return fmt.Errorf("%s is %q, want 0 or 1", key, v)
+	}
+	return nil
 }
 
 func setString(dst *string, getenv func(string) string, key string) {

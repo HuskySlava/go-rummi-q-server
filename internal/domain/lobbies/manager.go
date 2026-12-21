@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -24,6 +25,10 @@ const (
 	// maxCodeAttempts is only reached if the random source is broken: there are
 	// almost 900 million codes.
 	maxCodeAttempts = 10
+
+	// The most live lobbies, in total and created by one player.
+	maxLobbies          = 5000
+	maxLobbiesPerPlayer = 5
 )
 
 // ThinkTime is the range of time that a bot waits before it moves. The zero
@@ -51,21 +56,33 @@ type Manager struct {
 	clock   clock.Clock
 	think   ThinkTime
 	results ResultStore
+	logger  *slog.Logger
 
 	randomMu sync.Mutex // guards random
 	random   io.Reader
 
-	mu      sync.Mutex // guards lobbies and notify
+	mu      sync.Mutex // guards everything below
 	lobbies map[string]*Lobby
-	notify  func(*Lobby) // nil if nobody listens
+	created map[string]int // live lobbies by the id of their creator, never 0
+	notify  func(*Lobby)   // nil if nobody listens
 }
 
 // NewManager returns a Manager without lobbies. Lobby codes and shuffles come
 // from random, so it must be crypto/rand outside of tests. It needs no locking
 // of its own. Bots wait for a time in the range of think before they move. The
 // outcome of every finished game goes to results.
-func NewManager(c clock.Clock, random io.Reader, think ThinkTime, results ResultStore) *Manager {
-	return &Manager{clock: c, random: random, think: think, results: results, lobbies: make(map[string]*Lobby)}
+func NewManager(
+	c clock.Clock, random io.Reader, think ThinkTime, results ResultStore, logger *slog.Logger,
+) *Manager {
+	return &Manager{
+		clock:   c,
+		random:  random,
+		think:   think,
+		results: results,
+		logger:  logger,
+		lobbies: make(map[string]*Lobby),
+		created: make(map[string]int),
+	}
 }
 
 // SetNotify sets the function to call after every change that a lobby's timer
@@ -77,8 +94,10 @@ func (m *Manager) SetNotify(fn func(*Lobby)) {
 	m.notify = fn
 }
 
-// Create opens an empty lobby. turnSeconds is 0 for no timer, 30, 60 or 120.
-func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
+// Create opens an empty lobby for the player with the id, who gets no seat yet.
+// turnSeconds is 0 for no timer, 30, 60 or 120. It returns ErrTooManyLobbies
+// while a limit is reached.
+func (m *Manager) Create(playerID string, turnSeconds int) (*Lobby, error) {
 	switch turnSeconds {
 	case 0, 30, 60, 120:
 	default:
@@ -92,7 +111,9 @@ func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
 		}
 		l := &Lobby{
 			code:        code,
+			creator:     playerID,
 			turnSeconds: turnSeconds,
+			logger:      m.logger,
 			clock:       m.clock,
 			readRandom:  m.readRandom,
 			onClosed:    m.forget,
@@ -105,7 +126,11 @@ func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
 			idleSince:   m.clock.Now(),
 			version:     1,
 		}
-		if m.insert(l) {
+		inserted, err := m.insert(l)
+		if err != nil {
+			return nil, err
+		}
+		if inserted {
 			// Not earlier, so that a taken code leaves no timer behind.
 			l.open()
 			return l, nil
@@ -128,7 +153,9 @@ func (m *Manager) Remove(code string) {
 	code = strings.ToUpper(code)
 	m.mu.Lock()
 	l, ok := m.lobbies[code]
-	delete(m.lobbies, code)
+	if ok {
+		m.drop(l)
+	}
 	m.mu.Unlock()
 
 	if ok {
@@ -138,15 +165,31 @@ func (m *Manager) Remove(code string) {
 
 // ## helpers ##
 
-// insert adds the lobby, unless its code is taken.
-func (m *Manager) insert(l *Lobby) bool {
+// insert adds the lobby. It reports false if the code is taken, and fails if a
+// limit is reached. Both limits are checked under the same lock as the insert, so
+// that parallel calls can't get past them.
+func (m *Manager) insert(l *Lobby) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.lobbies) >= maxLobbies || m.created[l.creator] >= maxLobbiesPerPlayer {
+		return false, ErrTooManyLobbies
+	}
 	if _, taken := m.lobbies[l.code]; taken {
-		return false
+		return false, nil
 	}
 	m.lobbies[l.code] = l
-	return true
+	m.created[l.creator]++
+	return true, nil
+}
+
+// drop is the opposite of insert. It needs mu to be held and the lobby to be in
+// the map.
+func (m *Manager) drop(l *Lobby) {
+	delete(m.lobbies, l.code)
+	m.created[l.creator]--
+	if m.created[l.creator] == 0 {
+		delete(m.created, l.creator)
+	}
 }
 
 // forget drops a lobby that closed itself. By now its code may belong to a
@@ -155,7 +198,7 @@ func (m *Manager) forget(l *Lobby) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lobbies[l.code] == l {
-		delete(m.lobbies, l.code)
+		m.drop(l)
 	}
 }
 

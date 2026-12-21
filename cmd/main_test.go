@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 )
 
 func TestOpenStoreMemory(t *testing.T) {
-	s, err := openStore(t.Context(), config.RedisConfig{})
+	s, err := openStore(t.Context(), config.RedisConfig{}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("openStore: %v", err)
 	}
@@ -24,7 +25,8 @@ func TestOpenStoreMemory(t *testing.T) {
 func TestOpenStoreRedisUnreachable(t *testing.T) {
 	// Nothing listens on port 1, so the connection is refused at once.
 	const addr = "127.0.0.1:1"
-	_, err := openStore(t.Context(), config.RedisConfig{Addr: addr, Password: "test-password"})
+	cfg := config.RedisConfig{Addr: addr, Password: "test-password"}
+	_, err := openStore(t.Context(), cfg, slog.New(slog.DiscardHandler))
 	if err == nil {
 		t.Fatal("openStore succeeded, want an error")
 	}

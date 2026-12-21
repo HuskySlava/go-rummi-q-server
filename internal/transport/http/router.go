@@ -2,11 +2,19 @@
 package transport
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
+)
+
+// The routes with a rate limit of their own.
+const (
+	routeCreatePlayer = "POST /api/players"
+	routeCreateLobby  = "POST /api/lobbies"
+	routeWebSocket    = "GET /api/lobbies/{code}/ws"
 )
 
 // Deps are the services and settings that the handlers need.
@@ -15,9 +23,17 @@ type Deps struct {
 	Lobbies *lobbies.Manager
 	// Leaderboard has the results that the lobbies report.
 	Leaderboard Leaderboard
+	// Logger gets a line per request, and all errors. It never gets a token or a
+	// rack.
+	Logger *slog.Logger
+	// Now is the time for the rate limits and the durations in the log.
+	Now func() time.Time
 
-	// AllowedOrigins are the web pages that may open a WebSocket.
+	// AllowedOrigins are the web pages that may use the API.
 	AllowedOrigins []string
+	// TrustProxy says that every request comes through a proxy that sets the
+	// X-Forwarded headers. Without such a proxy, clients can fake their address.
+	TrustProxy bool
 	// HelloTimeout is how long a new socket may take to say hello. Zero means 5
 	// seconds.
 	HelloTimeout time.Duration
@@ -25,25 +41,43 @@ type Deps struct {
 	IdleTimeout time.Duration
 }
 
+// Router is the handler for all routes.
+type Router struct {
+	handler http.Handler
+	sockets *sockets
+}
+
+// ServeHTTP implements http.Handler.
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.handler.ServeHTTP(w, r) }
+
 // NewRouter returns the handler for all routes. From then on, the lobbies report
 // the changes of their timers to its WebSockets.
-func NewRouter(deps Deps) http.Handler {
+func NewRouter(deps Deps) *Router {
 	mux := http.NewServeMux()
-	ws := newWSHandler(deps)
+	allowed := newOrigins(deps.AllowedOrigins)
+	ws := newWSHandler(deps, allowed)
 	deps.Lobbies.SetNotify(ws.hub.changed)
 
 	mux.HandleFunc("GET /api/health", health)
-	mux.HandleFunc("POST /api/players", createPlayer(deps.Players))
-	mux.HandleFunc("GET /api/players/me", auth(deps.Players, currentPlayer))
-	mux.HandleFunc("POST /api/lobbies", auth(deps.Players, createLobby(deps.Lobbies)))
+	mux.HandleFunc(routeCreatePlayer, createPlayer(deps.Players, deps.Logger))
+	mux.HandleFunc("GET /api/players/me", auth(deps.Players, deps.Logger, currentPlayer(deps.Logger)))
+	mux.HandleFunc(routeCreateLobby, auth(deps.Players, deps.Logger, createLobby(deps.Lobbies, deps.Logger)))
 	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(deps.Lobbies))
-	mux.Handle("GET /api/lobbies/{code}/ws", ws)
-	mux.HandleFunc("GET /api/leaderboard", leaderboard(deps.Leaderboard))
+	mux.Handle(routeWebSocket, ws)
+	mux.HandleFunc("GET /api/leaderboard", leaderboard(deps.Leaderboard, deps.Logger))
+	mux.HandleFunc("OPTIONS /api/", preflight)
 
 	// Without this, the mux answers unknown paths and methods in plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "There is nothing at this address.")
 	})
 
-	return mux
+	// From the inside out. A refused request is logged too, and its answer has all
+	// headers, or a browser could not read why it was refused.
+	handler := limitRate(mux, deps.Now, deps.TrustProxy)
+	handler = cors(allowed, handler)
+	handler = securityHeaders(deps.TrustProxy, handler)
+	handler = recoverPanics(deps.Logger, handler)
+	handler = logRequests(deps.Logger, deps.Now, handler)
+	return &Router{handler: handler, sockets: ws.sockets}
 }

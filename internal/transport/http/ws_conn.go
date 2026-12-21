@@ -1,16 +1,23 @@
 package transport
 
 import (
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"go-rummi-q-server/internal/ratelimit"
 )
 
 const (
 	sendBuffer   = 16 // messages
 	writeTimeout = 10 * time.Second
+
+	messagesPerSecond = 20
 )
 
 // wsConn is one socket. The HTTP handler's goroutine reads from it, and only
@@ -18,6 +25,8 @@ const (
 // any goroutine, and none but wait blocks.
 type wsConn struct {
 	socket    *websocket.Conn
+	logger    *slog.Logger
+	incoming  *ratelimit.Bucket // only for the goroutine that reads
 	send      chan outgoing
 	finishing atomic.Bool // finish was called
 
@@ -32,12 +41,14 @@ type outgoing struct {
 	closeCode int    // 0 to go on
 }
 
-func newWSConn(socket *websocket.Conn, buffer int) *wsConn {
+func newWSConn(socket *websocket.Conn, buffer int, logger *slog.Logger) *wsConn {
 	return &wsConn{
-		socket: socket,
-		send:   make(chan outgoing, buffer),
-		done:   make(chan struct{}),
-		exited: make(chan struct{}),
+		socket:   socket,
+		logger:   logger,
+		incoming: ratelimit.NewBucket(messagesPerSecond, time.Second),
+		send:     make(chan outgoing, buffer),
+		done:     make(chan struct{}),
+		exited:   make(chan struct{}),
 	}
 }
 
@@ -78,11 +89,35 @@ func (c *wsConn) wait() {
 	<-c.exited
 }
 
+// recoverReader ends only this socket if the goroutine that reads panics. It must
+// be deferred directly, before the clean-up of the seat is.
+func (c *wsConn) recoverReader() {
+	if v := recover(); v != nil {
+		c.logPanic(v)
+		c.finish(nil, websocket.CloseInternalServerErr)
+	}
+}
+
+// recoverWriter does the same for writeLoop, which has to write the close frame
+// itself.
+func (c *wsConn) recoverWriter() {
+	if v := recover(); v != nil {
+		c.logPanic(v)
+		_ = c.socket.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, ""), time.Now().Add(writeTimeout))
+	}
+}
+
+func (c *wsConn) logPanic(v any) {
+	c.logger.Error("Panic in a WebSocket", "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+}
+
 // writeLoop writes queued messages until the connection ends, and then makes
 // sure that the socket is closed.
 func (c *wsConn) writeLoop() {
 	defer close(c.exited)
 	defer c.abort()
+	defer c.recoverWriter()
 	for {
 		select {
 		case <-c.done:

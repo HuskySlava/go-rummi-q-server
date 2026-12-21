@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +18,6 @@ import (
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
-	"go-rummi-q-server/internal/store"
 )
 
 // readTimeout only ends a test that would hang.
@@ -29,23 +30,58 @@ type wsServer struct {
 	players *players.Service
 	lobby   *lobbies.Lobby
 	clock   *clocktest.Fake // of the lobbies
+	wait    func()          // until every handler has returned
 }
 
-// newWSServer starts a server. Each of configure may change its Deps.
+// newWSServer starts a server without rate limits. Each of configure may change
+// its Deps.
 func newWSServer(t *testing.T, configure ...func(*Deps)) *wsServer {
 	t.Helper()
 	manager, clock := newTimedLobbies()
-	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: manager}
+	deps := testDeps(manager)
+	deps.Now = quickClock()
 	for _, f := range configure {
 		f(&deps)
 	}
-	lobby, err := deps.Lobbies.Create(60)
+	lobby, err := deps.Lobbies.Create("p_host", 60)
 	if err != nil {
 		t.Fatalf("create lobby: %v", err)
 	}
-	server := httptest.NewServer(NewRouter(deps))
+	handler, wait := trackHandlers(t, NewRouter(deps))
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock}
+	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock, wait: wait}
+}
+
+// quickClock returns a time that is a minute later in every call, so that no rate
+// limit is ever reached.
+func quickClock() func() time.Time {
+	var calls atomic.Int64
+	return func() time.Time { return testStart.Add(time.Duration(calls.Add(1)) * time.Minute) }
+}
+
+// trackHandlers returns next with a function that waits until every call of it
+// has returned. A server doesn't wait for WebSockets.
+func trackHandlers(t *testing.T, next http.Handler) (http.Handler, func()) {
+	var running sync.WaitGroup
+	tracked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		next.ServeHTTP(w, r)
+	})
+	return tracked, func() {
+		t.Helper()
+		ended := make(chan struct{})
+		go func() {
+			running.Wait()
+			close(ended)
+		}()
+		select {
+		case <-ended:
+		case <-time.After(readTimeout):
+			t.Fatal("a handler is still running")
+		}
+	}
 }
 
 // token creates a player and returns the secret token.

@@ -2,7 +2,6 @@ package lobbies
 
 import (
 	"context"
-	"log"
 	"time"
 
 	"go-rummi-q-server/internal/domain/game"
@@ -34,7 +33,7 @@ func (l *Lobby) ReportResults() {
 	defer cancel()
 	for _, r := range results {
 		if err := l.results.AddResult(ctx, r); err != nil {
-			log.Printf("Lobby %s: failed to add the result of player %s: %v", l.code, r.PlayerID, err)
+			l.logger.Error("Failed to add the result of a player", "lobby", l.code, "player", r.PlayerID, "error", err)
 		}
 	}
 }

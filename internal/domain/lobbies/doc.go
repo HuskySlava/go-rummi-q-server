@@ -7,7 +7,10 @@
 //
 // Time: a Lobby has at most one timer, for whatever is due next. Every change
 // raises the version and restarts the timer, and a timer that fires for an older
-// version does nothing.
+// version does nothing. A lobby whose timer panics is removed.
+//
+// Limits: the Manager refuses a new lobby while there are too many live ones, in
+// total or created by the same player.
 //
 // Bots: the timer also makes their moves, after a short time to think. A bot sees
 // what a human in its seat would, and its move goes through the same checks.

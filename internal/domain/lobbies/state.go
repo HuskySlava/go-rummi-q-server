@@ -89,7 +89,7 @@ func (l *Lobby) View(seat int) State {
 			TurnSeconds: l.turnSeconds,
 		},
 		You:   YouState{Seat: seat, Rack: []string{}},
-		Seats: []SeatState{},
+		Seats: make([]SeatState, 0, maxSeats),
 	}
 	for i, s := range l.seats {
 		if s != nil {
@@ -106,7 +106,7 @@ func (l *Lobby) View(seat int) State {
 		return state
 	}
 
-	state.You.Rack = tileIDs(l.game.Rack(seat))
+	state.You.Rack = l.game.RackIDs(seat)
 	state.You.Melded = l.game.Melded(seat)
 	for i := range state.Seats {
 		s := &state.Seats[i]
@@ -124,14 +124,10 @@ func (l *Lobby) View(seat int) State {
 
 // gameState needs mu to be held and a game.
 func (l *Lobby) gameState() *GameState {
-	table := l.game.Table()
 	state := &GameState{
-		Table:    make([][]string, len(table)),
+		Table:    l.game.TableIDs(),
 		Pool:     l.game.PoolSize(),
 		TurnSeat: l.game.TurnSeat(),
-	}
-	for i, meld := range table {
-		state.Table[i] = tileIDs(meld)
 	}
 	if endsAt, ok := l.deadline(); ok {
 		state.TurnEndsAt = &endsAt

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func mustParse(t *testing.T, id string) Tile {
+func mustParse(t testing.TB, id string) Tile {
 	t.Helper()
 	tile, err := ParseTile(id)
 	if err != nil {
@@ -94,6 +94,28 @@ func TestParseTileErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzParseTile(f *testing.F) {
+	pool := make(map[string]Tile)
+	for _, t := range NewPool() {
+		pool[t.ID()] = t
+	}
+	f.Add(strings.Repeat("r07a", 10_000)) // too long for a seed file
+
+	f.Fuzz(func(t *testing.T, id string) {
+		tile, err := ParseTile(id)
+		want, valid := pool[id]
+		if (err == nil) != valid {
+			t.Fatalf("ParseTile(%q) error = %v, but the id is in the pool: %v", id, err, valid)
+		}
+		if tile != want { // the zero tile if it is not in the pool
+			t.Errorf("ParseTile(%q) = %#v, want %#v", id, tile, want)
+		}
+		if valid && tile.ID() != id {
+			t.Errorf("ParseTile(%q).ID() = %q", id, tile.ID())
+		}
+	})
 }
 
 func TestTileJSONRoundTrip(t *testing.T) {

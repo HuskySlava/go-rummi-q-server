@@ -78,7 +78,7 @@ func readyAll(t *testing.T, l *Lobby) {
 	}
 }
 
-func mustJoin(t *testing.T, l *Lobby, i, want int) {
+func mustJoin(t testing.TB, l *Lobby, i, want int) {
 	t.Helper()
 	seat, err := l.Join(player(i))
 	if err != nil || seat != want {
@@ -86,7 +86,7 @@ func mustJoin(t *testing.T, l *Lobby, i, want int) {
 	}
 }
 
-func must(t *testing.T, err error) {
+func must(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

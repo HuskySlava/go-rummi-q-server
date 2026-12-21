@@ -7,7 +7,7 @@ import (
 )
 
 // mustMeld builds a meld from tile ids separated by spaces.
-func mustMeld(t *testing.T, ids string) Meld {
+func mustMeld(t testing.TB, ids string) Meld {
 	t.Helper()
 	var m Meld
 	for _, id := range strings.Fields(ids) {

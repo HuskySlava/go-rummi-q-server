@@ -25,7 +25,7 @@ func TestSoak(t *testing.T) {
 			players := 2 + int(seed%3)
 			t.Run(fmt.Sprintf("seed %d with %d bots", seed, players), func(t *testing.T) {
 				t.Parallel()
-				if playGame(t, seed, players).Reason == game.ReasonRackEmpty {
+				if playGame(t, seed, players, func(View) {}).Reason == game.ReasonRackEmpty {
 					rackEmpty.Add(1)
 				}
 			})
@@ -39,8 +39,9 @@ func TestSoak(t *testing.T) {
 	}
 }
 
-// playGame lets bots play a game to its end, and checks it after every move.
-func playGame(t *testing.T, seed uint64, players int) game.Result {
+// playGame lets bots play a game to its end, and checks it after every move. It
+// calls observe with what the bot sees before each one.
+func playGame(t testing.TB, seed uint64, players int, observe func(View)) game.Result {
 	t.Helper()
 	seats := []int{0, 1, 2, 3}[:players]
 	g, err := game.New(seats, newRand(seed))
@@ -58,6 +59,7 @@ func playGame(t *testing.T, seed uint64, players int) game.Result {
 			view.Table = append(view.Table, m)
 		}
 
+		observe(view)
 		action := Move(view, r)
 		if action.IsDraw() {
 			err = g.Draw(seat)
@@ -85,7 +87,7 @@ func playGame(t *testing.T, seed uint64, players int) game.Result {
 
 // startPool returns the pool after the deal. The game keeps it secret, so this
 // deals once more with the same seed.
-func startPool(t *testing.T, g *game.Game, seed uint64) []game.Tile {
+func startPool(t testing.TB, g *game.Game, seed uint64) []game.Tile {
 	t.Helper()
 	all := game.NewPool()
 	game.Shuffle(all, newRand(seed))
@@ -103,7 +105,7 @@ func startPool(t *testing.T, g *game.Game, seed uint64) []game.Tile {
 
 // checkTiles checks that racks, table and pool hold each of the 106 tiles once.
 // Tiles are drawn from the end of the pool.
-func checkTiles(t *testing.T, g *game.Game, pool []game.Tile) {
+func checkTiles(t testing.TB, g *game.Game, pool []game.Tile) {
 	t.Helper()
 	all := slices.Concat(g.Table()...)
 	all = append(all, pool[:g.PoolSize()]...)

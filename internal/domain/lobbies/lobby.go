@@ -506,7 +506,7 @@ func (l *Lobby) human(i int) (*seat, error) {
 
 // taken returns the numbers of the taken seats, ascending.
 func (l *Lobby) taken() []int {
-	var taken []int
+	taken := make([]int, 0, maxSeats)
 	for i, s := range l.seats {
 		if s != nil {
 			taken = append(taken, i)

@@ -22,9 +22,9 @@ type position struct {
 	emptyPool bool
 }
 
-func (p position) build(t *testing.T) *Game {
+func (p position) build(t testing.TB) *Game {
 	t.Helper()
-	g := &Game{turn: p.turn, table: mustTable(t, p.table...)}
+	g := &Game{opts: standardOptions(), turn: p.turn, table: mustTable(t, p.table...)}
 	for i, ids := range p.racks {
 		s := seatState{seat: i, rack: mustMeld(t, ids)}
 		if p.seats != nil {
@@ -50,7 +50,7 @@ func (p position) build(t *testing.T) *Game {
 	return g
 }
 
-func mustTable(t *testing.T, melds ...string) [][]Tile {
+func mustTable(t testing.TB, melds ...string) [][]Tile {
 	t.Helper()
 	table := make([][]Tile, len(melds))
 	for i, ids := range melds {
@@ -59,7 +59,7 @@ func mustTable(t *testing.T, melds ...string) [][]Tile {
 	return table
 }
 
-func mustCheck(t *testing.T, g *Game) {
+func mustCheck(t testing.TB, g *Game) {
 	t.Helper()
 	if err := g.check(); err != nil {
 		t.Fatalf("check() error: %v", err)
@@ -537,6 +537,66 @@ func TestViewsOfAnUnknownSeat(t *testing.T) {
 	g := mustNew(t, []int{0, 2}, 1)
 	if g.Rack(1) != nil || g.TileCount(1) != 0 || g.Melded(1) {
 		t.Errorf("seat 1 has rack %v, count %d, melded %v", g.Rack(1), g.TileCount(1), g.Melded(1))
+	}
+}
+
+func TestIDViews(t *testing.T) {
+	g := mustNew(t, []int{0, 2}, 1)
+	if got := g.TableIDs(); got == nil || len(got) != 0 {
+		t.Errorf("TableIDs() = %#v of an empty table, want an empty slice", got)
+	}
+	if got := g.RackIDs(1); got == nil || len(got) != 0 {
+		t.Errorf("RackIDs(1) = %#v of an unknown seat, want an empty slice", got)
+	}
+
+	g = position{
+		racks: []string{"r09a j1", ""},
+		table: []string{"r05a r06a r07a", "k13a b13b p13a r13a", "b01a j2 b03b"},
+	}.build(t)
+	if got := g.RackIDs(1); got == nil || len(got) != 0 {
+		t.Errorf("RackIDs(1) = %#v of an empty rack, want an empty slice", got)
+	}
+	ids := func(tiles []Tile) []string {
+		var ids []string
+		for _, tile := range tiles {
+			ids = append(ids, tile.ID())
+		}
+		return ids
+	}
+	var table [][]string
+	for _, m := range g.Table() {
+		table = append(table, ids(m))
+	}
+	if got := g.TableIDs(); !reflect.DeepEqual(got, table) {
+		t.Errorf("TableIDs() = %v, want %v", got, table)
+	}
+	if got, want := g.RackIDs(0), ids(g.Rack(0)); !slices.Equal(got, want) {
+		t.Errorf("RackIDs(0) = %v, want %v", got, want)
+	}
+
+	before := clone(g)
+	g.TableIDs()[0][0] = "changed"
+	g.RackIDs(0)[0] = "changed"
+	if !reflect.DeepEqual(g, before) || g.TableIDs()[0][0] != "r05a" || g.RackIDs(0)[0] != "r09a" {
+		t.Error("changing the ids changed the game")
+	}
+}
+
+// The melds of a view may share an array, but a longer one must not write into
+// the next.
+func TestTableMeldsAreApart(t *testing.T) {
+	g := position{racks: []string{"r08a", "b01a"}, table: []string{"r05a r06a r07a", "k13a b13b p13a"}}.build(t)
+
+	table, want := g.Table(), g.Table()
+	_ = append(table[0], mustParse(t, "r08a"))
+	if !reflect.DeepEqual(table, want) {
+		t.Errorf("the table is %v after an append to the first meld, want %v", table, want)
+	}
+
+	ids, wantIDs := g.TableIDs(), g.TableIDs()
+	_ = append(ids[0], "r08a")
+	if !reflect.DeepEqual(ids, wantIDs) {
+		t.Errorf("the ids are %v after an append to the first meld, want %v", ids, wantIDs)
 	}
 }
 

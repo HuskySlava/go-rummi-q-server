@@ -278,7 +278,7 @@ func (failingStore) PlayerByToken(context.Context, string) (store.Player, error)
 }
 
 func TestStoreFails(t *testing.T) {
-	h := NewRouter(Deps{Players: players.NewService(failingStore{})})
+	h := NewRouter(Deps{Players: players.NewService(failingStore{}), Lobbies: newTestLobbies()})
 	responses := map[string]*httptest.ResponseRecorder{
 		"create": postPlayer(h, `{"name": "Ada"}`),
 		"me":     getMe(h, "Bearer tok_"+strings.Repeat("0", 32)),

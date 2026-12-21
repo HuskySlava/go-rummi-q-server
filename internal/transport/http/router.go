@@ -23,16 +23,19 @@ type Deps struct {
 	IdleTimeout time.Duration
 }
 
-// NewRouter returns the handler for all routes.
+// NewRouter returns the handler for all routes. From then on, the lobbies report
+// the changes of their timers to its WebSockets.
 func NewRouter(deps Deps) http.Handler {
 	mux := http.NewServeMux()
+	ws := newWSHandler(deps)
+	deps.Lobbies.SetNotify(ws.hub.changed)
 
 	mux.HandleFunc("GET /api/health", health)
 	mux.HandleFunc("POST /api/players", createPlayer(deps.Players))
 	mux.HandleFunc("GET /api/players/me", auth(deps.Players, currentPlayer))
 	mux.HandleFunc("POST /api/lobbies", auth(deps.Players, createLobby(deps.Lobbies)))
 	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(deps.Lobbies))
-	mux.Handle("GET /api/lobbies/{code}/ws", newWSHandler(deps))
+	mux.Handle("GET /api/lobbies/{code}/ws", ws)
 
 	// Without this, the mux answers unknown paths and methods in plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

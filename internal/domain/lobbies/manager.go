@@ -6,7 +6,8 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
+
+	"go-rummi-q-server/internal/clock"
 )
 
 const (
@@ -24,20 +25,30 @@ const (
 
 // Manager creates lobbies and finds them by code. It is safe for concurrent use.
 type Manager struct {
-	now func() time.Time
+	clock clock.Clock
 
 	randomMu sync.Mutex // guards random
 	random   io.Reader
 
-	mu      sync.Mutex // guards lobbies
+	mu      sync.Mutex // guards lobbies and notify
 	lobbies map[string]*Lobby
+	notify  func(*Lobby) // nil if nobody listens
 }
 
 // NewManager returns a Manager without lobbies. Lobby codes and shuffles come
 // from random, so it must be crypto/rand outside of tests. It needs no locking
 // of its own.
-func NewManager(now func() time.Time, random io.Reader) *Manager {
-	return &Manager{now: now, random: random, lobbies: make(map[string]*Lobby)}
+func NewManager(c clock.Clock, random io.Reader) *Manager {
+	return &Manager{clock: c, random: random, lobbies: make(map[string]*Lobby)}
+}
+
+// SetNotify sets the function to call after every change that a lobby's timer
+// has made: a timeout, a freed seat or the removal. It is called without any lock
+// held, so it may use the lobby and the manager.
+func (m *Manager) SetNotify(fn func(*Lobby)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notify = fn
 }
 
 // Create opens an empty lobby. turnSeconds is 0 for no timer, 30, 60 or 120.
@@ -56,14 +67,18 @@ func (m *Manager) Create(turnSeconds int) (*Lobby, error) {
 		l := &Lobby{
 			code:        code,
 			turnSeconds: turnSeconds,
-			now:         m.now,
+			clock:       m.clock,
 			readRandom:  m.readRandom,
-			onEmpty:     m.forget,
+			onClosed:    m.forget,
+			onTimed:     m.timed,
 			status:      StatusWaiting,
 			host:        noSeat,
+			idleSince:   m.clock.Now(),
 			version:     1,
 		}
 		if m.insert(l) {
+			// Not earlier, so that a taken code leaves no timer behind.
+			l.open()
 			return l, nil
 		}
 	}
@@ -112,6 +127,16 @@ func (m *Manager) forget(l *Lobby) {
 	defer m.mu.Unlock()
 	if m.lobbies[l.code] == l {
 		delete(m.lobbies, l.code)
+	}
+}
+
+// timed tells the listener about a change made by the lobby's timer.
+func (m *Manager) timed(l *Lobby) {
+	m.mu.Lock()
+	notify := m.notify
+	m.mu.Unlock()
+	if notify != nil {
+		notify(l)
 	}
 }
 

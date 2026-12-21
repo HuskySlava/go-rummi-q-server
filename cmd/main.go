@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/config"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
@@ -36,7 +37,7 @@ func main() {
 	}
 	deps := transport.Deps{
 		Players:        players.NewService(st),
-		Lobbies:        lobbies.NewManager(time.Now, rand.Reader),
+		Lobbies:        lobbies.NewManager(clock.Real(), rand.Reader),
 		AllowedOrigins: cfg.HTTPConfig.AllowedOrigins,
 	}
 

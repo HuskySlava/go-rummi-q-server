@@ -23,6 +23,7 @@ type wsConn struct {
 
 	done     chan struct{} // closed together with the socket
 	doneOnce sync.Once
+	exited   chan struct{} // closed when writeLoop returns
 }
 
 // outgoing is a message to write, or the end of the connection, or both.
@@ -32,7 +33,12 @@ type outgoing struct {
 }
 
 func newWSConn(socket *websocket.Conn, buffer int) *wsConn {
-	return &wsConn{socket: socket, send: make(chan outgoing, buffer), done: make(chan struct{})}
+	return &wsConn{
+		socket: socket,
+		send:   make(chan outgoing, buffer),
+		done:   make(chan struct{}),
+		exited: make(chan struct{}),
+	}
 }
 
 // enqueue sends the message later. A client that is too slow to keep up is
@@ -62,18 +68,20 @@ func (c *wsConn) abort() {
 	})
 }
 
-// wait returns when the socket is closed. After finish it lets the writer send
-// the last message; otherwise it closes the socket itself.
+// wait returns when the socket is closed and writeLoop has ended, so it needs a
+// running writeLoop. After finish it lets the writer send the last message;
+// otherwise it closes the socket itself.
 func (c *wsConn) wait() {
 	if !c.finishing.Load() {
 		c.abort()
 	}
-	<-c.done
+	<-c.exited
 }
 
 // writeLoop writes queued messages until the connection ends, and then makes
 // sure that the socket is closed.
 func (c *wsConn) writeLoop() {
+	defer close(c.exited)
 	defer c.abort()
 	for {
 		select {

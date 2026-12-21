@@ -15,7 +15,9 @@ The server is at an early stage.
 - `GET /api/lobbies/{code}/ws`: the WebSocket to join a lobby and play. The token goes in the first message.
 - `GET /api/health`: check that the server is up.
 
-The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard, which doesn't exist yet. Bots can take a seat, but nothing plays for them yet, and turns don't time out.
+The [protocol](docs/PROTOCOL.md) has the details. It also describes the leaderboard, which doesn't exist yet. Bots can take a seat, but nothing plays for them yet.
+
+The server keeps the time: when a turn runs out it draws a tile for the player, before a game it frees the seat of a player who is gone for 30 seconds, and it removes a lobby without connected players after 10 minutes.
 
 ## Build and test
 Needs Go 1.25.4 or later. Tests don't need Redis.

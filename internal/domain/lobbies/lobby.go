@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/domain/game"
 )
 
@@ -51,18 +52,21 @@ type Lobby struct {
 	// These never change.
 	code        string
 	turnSeconds int
-	now         func() time.Time
+	clock       clock.Clock
 	readRandom  func([]byte) error
-	onEmpty     func(*Lobby) // called without mu when the last human has left
+	onClosed    func(*Lobby) // called without mu after the lobby closed itself
+	onTimed     func(*Lobby) // called without mu after a change made by the timer
 
-	mu         sync.Mutex // guards everything below
-	status     Status
-	seats      [maxSeats]*seat // nil if free
-	host       int             // noSeat until the first human joins
-	game       *game.Game      // nil while waiting
-	turnEndsAt time.Time       // zero without a timer and after the end
-	version    int
-	closed     bool // removed from the manager
+	mu            sync.Mutex // guards everything below
+	status        Status
+	seats         [maxSeats]*seat // nil if free
+	host          int             // noSeat without a human
+	game          *game.Game      // nil while waiting
+	turnStartedAt time.Time       // only valid while playing
+	idleSince     time.Time       // zero while a human is connected
+	timer         clock.Timer     // for the next event; nil if there is none
+	version       int             // only raised by changed
+	closed        bool            // for good, and removed from the manager
 }
 
 // seat is a taken seat.
@@ -73,6 +77,8 @@ type seat struct {
 	ready     bool
 	connected bool // a human with an open connection; not used for bots
 	left      bool // a human who left during the game
+
+	disconnectedAt time.Time // only valid for a human who is not connected
 }
 
 // Code returns the lobby's code.
@@ -85,11 +91,18 @@ func (l *Lobby) Info() Info {
 	return Info{Code: l.code, Status: l.status, SeatsTaken: len(l.taken()), SeatsTotal: maxSeats}
 }
 
+// Closed reports whether the lobby is gone. It never opens again.
+func (l *Lobby) Closed() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed
+}
+
 // ## Seats ##
 
 // Join gives the player the lowest free seat and returns it. A player who has a
-// seat gets the same one again, in every status. It doesn't mark the seat as
-// connected: see SetConnected.
+// seat gets the same one again, in every status. It also marks the seat as
+// connected: in a separate step, the timer could free it in between.
 func (l *Lobby) Join(p Player) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -106,9 +119,10 @@ func (l *Lobby) Join(p Player) (int, error) {
 			continue
 		}
 		if !s.bot && s.playerID == p.ID {
-			if s.left {
+			if s.left || !s.connected {
 				s.left = false
-				l.version++
+				s.connected = true
+				l.changed()
 			}
 			return i, nil
 		}
@@ -120,11 +134,11 @@ func (l *Lobby) Join(p Player) (int, error) {
 	if free == noSeat {
 		return noSeat, errLobbyFull()
 	}
-	l.seats[free] = &seat{playerID: p.ID, name: p.Name}
+	l.seats[free] = &seat{playerID: p.ID, name: p.Name, connected: true}
 	if l.host == noSeat {
 		l.host = free
 	}
-	l.version++
+	l.changed()
 	return free, nil
 }
 
@@ -134,7 +148,7 @@ func (l *Lobby) Leave(seat int) error {
 	empty, err := l.leave(seat)
 	if empty {
 		// The manager takes its own lock, so ours must be released by now.
-		l.onEmpty(l)
+		l.onClosed(l)
 	}
 	return err
 }
@@ -152,8 +166,12 @@ func (l *Lobby) SetConnected(seat int, connected bool) error {
 		return err
 	}
 	if s.connected != connected {
-		s.connected = connected
-		l.version++
+		if connected {
+			s.connected = true
+		} else {
+			l.disconnect(s)
+		}
+		l.changed()
 	}
 	return nil
 }
@@ -171,7 +189,7 @@ func (l *Lobby) SetReady(seat int, ready bool) error {
 	}
 	if s.ready != ready {
 		s.ready = ready
-		l.version++
+		l.changed()
 	}
 	return nil
 }
@@ -189,7 +207,7 @@ func (l *Lobby) AddBot(by int) error {
 	for i, s := range l.seats {
 		if s == nil {
 			l.seats[i] = &seat{name: l.unusedBotName(), bot: true, ready: true}
-			l.version++
+			l.changed()
 			return nil
 		}
 	}
@@ -210,7 +228,7 @@ func (l *Lobby) RemoveBot(by, seat int) error {
 		return refuse(CodeBadRequest, "There is no bot in this seat.")
 	}
 	l.seats[seat] = nil
-	l.version++
+	l.changed()
 	return nil
 }
 
@@ -300,7 +318,7 @@ func (l *Lobby) Draw(seat int) error {
 
 // ## helpers ##
 
-// All helpers but leave and close need mu to be held.
+// All helpers but leave, open and close need mu to be held.
 
 // leave does the work of Leave, and reports whether no human is left.
 func (l *Lobby) leave(seat int) (empty bool, err error) {
@@ -317,28 +335,22 @@ func (l *Lobby) leave(seat int) (empty bool, err error) {
 		return false, nil
 	}
 
-	s.left = true
-	s.connected = false
 	if l.status == StatusWaiting {
-		l.seats[seat] = nil
+		l.freeSeat(seat)
+	} else {
+		s.left = true
+		l.disconnect(s)
 	}
-	l.version++
+	l.closed = l.lowestHuman() == noSeat
+	l.changed()
+	return l.closed, nil
+}
 
-	next := noSeat // the lowest human still here
-	for i, other := range l.seats {
-		if other != nil && !other.bot && !other.left {
-			next = i
-			break
-		}
-	}
-	if next == noSeat {
-		l.closed = true
-		return true, nil
-	}
-	if l.status == StatusWaiting && l.host == seat {
-		l.host = next
-	}
-	return false, nil
+// open starts the timer of a new lobby.
+func (l *Lobby) open() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rearm()
 }
 
 // close refuses all changes from now on.
@@ -346,6 +358,35 @@ func (l *Lobby) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	l.rearm() // stops the timer
+}
+
+// disconnect marks a human's seat as not connected. If it already was, the time
+// of that stays.
+func (l *Lobby) disconnect(s *seat) {
+	if s.connected {
+		s.connected = false
+		s.disconnectedAt = l.clock.Now()
+	}
+}
+
+// freeSeat empties the seat of a human while waiting. If the host sat there, the
+// lowest other human is the new host.
+func (l *Lobby) freeSeat(seat int) {
+	l.seats[seat] = nil
+	if l.host == seat {
+		l.host = l.lowestHuman()
+	}
+}
+
+// lowestHuman returns the lowest seat of a human who has not left, or noSeat.
+func (l *Lobby) lowestHuman() int {
+	for i, s := range l.seats {
+		if s != nil && !s.bot && !s.left {
+			return i
+		}
+	}
+	return noSeat
 }
 
 // newGame deals a game to the taken seats. If it fails, nothing has changed.
@@ -360,28 +401,18 @@ func (l *Lobby) newGame() error {
 	}
 	l.game = g
 	l.status = StatusPlaying
-	l.version++
-	l.resetDeadline()
+	l.turnStartedAt = l.clock.Now()
+	l.changed()
 	return nil
 }
 
-// moved updates the lobby after an accepted move.
+// moved updates the lobby after an accepted move or a timeout.
 func (l *Lobby) moved() {
-	l.version++
+	l.turnStartedAt = l.clock.Now()
 	if _, over := l.game.Result(); over {
 		l.status = StatusFinished
-		l.turnEndsAt = time.Time{}
-		return
 	}
-	l.resetDeadline()
-}
-
-// resetDeadline gives the current turn its full time.
-func (l *Lobby) resetDeadline() {
-	l.turnEndsAt = time.Time{}
-	if l.turnSeconds > 0 {
-		l.turnEndsAt = l.now().Add(time.Duration(l.turnSeconds) * time.Second).UTC()
-	}
+	l.changed()
 }
 
 func (l *Lobby) checkOpen() error {

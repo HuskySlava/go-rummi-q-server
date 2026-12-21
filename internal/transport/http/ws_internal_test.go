@@ -160,26 +160,49 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	}
 }
 
-func TestHubForgetsRooms(t *testing.T) {
-	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: newTestLobbies()}
-	lobby, err := deps.Lobbies.Create(60)
+// newTrackedServer is newWSServer with access to the handler. The returned
+// function waits until every WebSocket handler has returned, so a test needs no
+// waiting time.
+func newTrackedServer(t *testing.T) (*wsServer, *wsHandler, func()) {
+	t.Helper()
+	manager, clock := newTimedLobbies()
+	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: manager}
+	lobby, err := manager.Create(60)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// The handler tells when it has returned, so the test needs no waiting time.
 	handler := newWSHandler(deps)
+	manager.SetNotify(handler.hub.changed)
 	var running sync.WaitGroup
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(manager))
 	mux.HandleFunc("GET /api/lobbies/{code}/ws", func(w http.ResponseWriter, r *http.Request) {
 		running.Add(1)
 		defer running.Done()
 		handler.ServeHTTP(w, r)
 	})
 	server := httptest.NewServer(mux)
-	defer server.Close()
-	s := &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby}
+	t.Cleanup(server.Close)
 
+	wait := func() {
+		t.Helper()
+		ended := make(chan struct{})
+		go func() {
+			running.Wait()
+			close(ended)
+		}()
+		select {
+		case <-ended:
+		case <-time.After(readTimeout):
+			t.Fatal("a handler is still running")
+		}
+	}
+	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock}, handler, wait
+}
+
+func TestHubForgetsRooms(t *testing.T) {
+	s, handler, wait := newTrackedServer(t)
 	token := s.token("Ada")
 	replaced := s.hello(token)
 	replaced.state()
@@ -197,17 +220,76 @@ func TestHubForgetsRooms(t *testing.T) {
 		_ = c.socket.Close()
 	}
 
-	ended := make(chan struct{})
-	go func() {
-		running.Wait()
-		close(ended)
-	}()
-	select {
-	case <-ended:
-	case <-time.After(readTimeout):
-		t.Fatal("a handler is still running")
+	wait()
+	if len(handler.hub.rooms) != 0 {
+		t.Errorf("%d rooms, want 0", len(handler.hub.rooms))
+	}
+}
+
+func TestIdleLobbyLeavesNothingBehind(t *testing.T) {
+	s, handler, wait := newTrackedServer(t)
+	clients, _ := s.start("Ada", "Linus")
+	for _, c := range clients {
+		_ = c.socket.Close()
+	}
+	wait()
+
+	status := func() int {
+		t.Helper()
+		resp, err := http.Get(s.url + "/api/lobbies/" + s.lobby.Code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	s.clock.Advance(10*time.Minute - 1)
+	if got := status(); got != http.StatusOK {
+		t.Errorf("status = %d before the 10 minutes are over, want 200", got)
+	}
+	s.clock.Advance(1)
+	if got := status(); got != http.StatusNotFound {
+		t.Errorf("status = %d after 10 minutes, want 404", got)
+	}
+	if got := s.clock.Pending(); got != 0 {
+		t.Errorf("%d timers left, want 0", got)
 	}
 	if len(handler.hub.rooms) != 0 {
 		t.Errorf("%d rooms, want 0", len(handler.hub.rooms))
+	}
+}
+
+func TestClosedLobbyClosesItsConnections(t *testing.T) {
+	manager := newTestLobbies()
+	lobby, err := manager.Create(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHub()
+	h.changed(lobby) // without a room there is nothing to do
+	if len(h.rooms) != 0 {
+		t.Errorf("%d rooms, want 0", len(h.rooms))
+	}
+
+	socket, client := socketPair(t)
+	c := newWSConn(socket, sendBuffer)
+	go c.writeLoop()
+	r, seat, err := h.join(lobby, lobbies.Player{ID: "p_1", Name: "Ada"}, c)
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	end := &wsClient{t: t, socket: client}
+	end.state()
+
+	manager.Remove(lobby.Code())
+	h.changed(lobby)
+	end.wantCloseCode(websocket.CloseNormalClosure)
+	c.wait()
+	if len(r.conns) != 0 {
+		t.Errorf("%d connections left in the room, want 0", len(r.conns))
+	}
+	h.disconnect(r, seat, c)
+	if len(h.rooms) != 0 {
+		t.Errorf("%d rooms, want 0", len(h.rooms))
 	}
 }

@@ -10,21 +10,18 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"go-rummi-q-server/internal/clock/clocktest"
 )
 
-// clock is a clock that tests move by hand.
-type clock struct{ now time.Time }
-
-func (c *clock) Now() time.Time { return c.now }
-
 // newClock is not in UTC, so that a missing conversion shows.
-func newClock() *clock {
-	return &clock{time.Date(2030, 1, 1, 14, 0, 0, 0, time.FixedZone("", 2*60*60))}
+func newClock() *clocktest.Fake {
+	return clocktest.New(time.Date(2030, 1, 1, 14, 0, 0, 0, time.FixedZone("", 2*60*60)))
 }
 
-func newTestManager() (*Manager, *clock) {
+func newTestManager() (*Manager, *clocktest.Fake) {
 	c := newClock()
-	return NewManager(c.Now, rand.NewChaCha8([32]byte{1})), c
+	return NewManager(c, rand.NewChaCha8([32]byte{1})), c
 }
 
 func player(i int) Player {
@@ -193,8 +190,6 @@ func TestLeaveDuringAGame(t *testing.T) {
 		}
 		return got
 	}
-	must(t, l.SetConnected(0, true))
-	must(t, l.SetConnected(1, true))
 
 	must(t, l.Leave(0))
 	view := l.View(1)
@@ -208,15 +203,11 @@ func TestLeaveDuringAGame(t *testing.T) {
 
 	version := l.View(0).Version
 	mustJoin(t, l, 0, 0)
-	if want := []bool{false, true}; !slices.Equal(connected(), want) {
+	if want := []bool{true, true}; !slices.Equal(connected(), want) {
 		t.Errorf("connected = %v right after Join, want %v", connected(), want)
 	}
 	if got := l.View(0).Version; got != version+1 {
 		t.Errorf("version = %d after coming back, want %d", got, version+1)
-	}
-	must(t, l.SetConnected(0, true))
-	if want := []bool{true, true}; !slices.Equal(connected(), want) {
-		t.Errorf("connected = %v, want %v", connected(), want)
 	}
 
 	must(t, l.Leave(0))
@@ -230,11 +221,11 @@ func TestSetConnected(t *testing.T) {
 	m, _ := newTestManager()
 	l := newLobby(t, m, 0, 1)
 	must(t, l.AddBot(0))
-	if l.View(0).Seats[0].Connected {
-		t.Error("connected right after Join")
+	if !l.View(0).Seats[0].Connected {
+		t.Error("not connected right after Join")
 	}
 
-	for _, connected := range []bool{true, false} {
+	for _, connected := range []bool{false, true, false} {
 		version := l.View(0).Version
 		must(t, l.SetConnected(0, connected))
 		if got := l.View(0); got.Seats[0].Connected != connected || got.Version != version+1 {
@@ -242,6 +233,13 @@ func TestSetConnected(t *testing.T) {
 				got.Seats[0].Connected, got.Version, connected, version+1)
 		}
 		checkUnchanged(t, l, func() { must(t, l.SetConnected(0, connected)) })
+	}
+
+	version := l.View(0).Version
+	mustJoin(t, l, 0, 0)
+	if got := l.View(0); !got.Seats[0].Connected || got.Version != version+1 {
+		t.Errorf("after joining again: connected = %v, version = %d; want true, %d",
+			got.Seats[0].Connected, got.Version, version+1)
 	}
 
 	checkUnchanged(t, l, func() {
@@ -340,7 +338,7 @@ func TestStart(t *testing.T) {
 
 func TestStartWithoutRandom(t *testing.T) {
 	// Enough for the code, not for the seed of the game.
-	m := NewManager(newClock().Now, bytes.NewReader(make([]byte, codeLength)))
+	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)))
 	l := newLobby(t, m, 60, 2)
 	readyAll(t, l)
 	checkUnchanged(t, l, func() {

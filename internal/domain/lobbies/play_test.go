@@ -199,33 +199,6 @@ func TestRefusedPlay(t *testing.T) {
 	checkUnchanged(t, l, func() { checkRefused(t, l.Draw(other), CodeNotYourTurn, "") })
 }
 
-func TestDeadline(t *testing.T) {
-	m, c := newTestManager()
-	start := c.now
-	l := newGame(t, m, 60, 2)
-	check := func(want time.Time) {
-		t.Helper()
-		got := l.View(0).Game.TurnEndsAt
-		if got == nil || !got.Equal(want) || got.Location() != time.UTC {
-			t.Errorf("turn ends at %v, want %v in UTC", got, want)
-		}
-	}
-	check(start.Add(60 * time.Second))
-
-	c.now = start.Add(10 * time.Second)
-	turn := l.View(0).Game.TurnSeat
-	checkRefused(t, l.Draw(1-turn), CodeNotYourTurn, "")
-	check(start.Add(60 * time.Second)) // a refused move gives no extra time
-	must(t, l.Draw(turn))
-	check(start.Add(70 * time.Second))
-
-	l = newGame(t, m, 0, 2)
-	must(t, l.Draw(l.View(0).Game.TurnSeat))
-	if got := l.View(0).Game.TurnEndsAt; got != nil {
-		t.Errorf("turn ends at %v without a timer", got)
-	}
-}
-
 func TestViewShape(t *testing.T) {
 	m, _ := newTestManager()
 	check := func(l *Lobby, example string) {

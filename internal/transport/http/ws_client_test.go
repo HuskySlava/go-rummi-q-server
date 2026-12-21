@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
@@ -27,12 +28,14 @@ type wsServer struct {
 	url     string
 	players *players.Service
 	lobby   *lobbies.Lobby
+	clock   *clocktest.Fake // of the lobbies
 }
 
 // newWSServer starts a server. Each of configure may change its Deps.
 func newWSServer(t *testing.T, configure ...func(*Deps)) *wsServer {
 	t.Helper()
-	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: newTestLobbies()}
+	manager, clock := newTimedLobbies()
+	deps := Deps{Players: players.NewService(store.NewMemory()), Lobbies: manager}
 	for _, f := range configure {
 		f(&deps)
 	}
@@ -42,7 +45,7 @@ func newWSServer(t *testing.T, configure ...func(*Deps)) *wsServer {
 	}
 	server := httptest.NewServer(NewRouter(deps))
 	t.Cleanup(server.Close)
-	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby}
+	return &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock}
 }
 
 // token creates a player and returns the secret token.

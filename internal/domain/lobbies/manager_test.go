@@ -57,7 +57,7 @@ func TestCreateCodes(t *testing.T) {
 		[]byte{255, 248, 247, 31, 30, 0},
 		[]byte{1, 2, 3, 4, 5, 6},
 	)
-	m := NewManager(newClock().Now, bytes.NewReader(script))
+	m := NewManager(newClock(), bytes.NewReader(script))
 	for _, want := range []string{"ABCDEF", "9A9ABC"} {
 		l, err := m.Create(0)
 		if err != nil {
@@ -84,7 +84,7 @@ func (zeroReader) Read(p []byte) (int, error) {
 }
 
 func TestCreateGivesUp(t *testing.T) {
-	m := NewManager(newClock().Now, zeroReader{})
+	m := NewManager(newClock(), zeroReader{})
 	if _, err := m.Create(0); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestRemove(t *testing.T) {
 }
 
 func TestClosedLobbyLeavesANewerOneAlone(t *testing.T) {
-	m := NewManager(newClock().Now, zeroReader{}) // every code is the same
+	m := NewManager(newClock(), zeroReader{}) // every code is the same
 	old := newLobby(t, m, 0, 1)
 	m.Remove(old.Code())
 	newer := newLobby(t, m, 0, 1)

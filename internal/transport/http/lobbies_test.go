@@ -10,16 +10,24 @@ import (
 	"testing/iotest"
 	"time"
 
+	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/players"
 	"go-rummi-q-server/internal/protocoltest"
 	"go-rummi-q-server/internal/store"
 )
 
-func fixedNow() time.Time { return time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC) }
+// testStart is what the clock of the lobbies shows until a test moves it.
+var testStart = time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
+
+func newTimedLobbies() (*lobbies.Manager, *clocktest.Fake) {
+	c := clocktest.New(testStart)
+	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1})), c
+}
 
 func newTestLobbies() *lobbies.Manager {
-	return lobbies.NewManager(fixedNow, rand.NewChaCha8([32]byte{1}))
+	manager, _ := newTimedLobbies()
+	return manager
 }
 
 // newLobbyRouter returns a router over the manager, and the token of a player.
@@ -87,7 +95,7 @@ func TestCreateLobbyUnauthorized(t *testing.T) {
 
 func TestCreateLobbyFails(t *testing.T) {
 	broken := iotest.ErrReader(errors.New("secret cause"))
-	h, token := newLobbyRouter(t, lobbies.NewManager(fixedNow, broken))
+	h, token := newLobbyRouter(t, lobbies.NewManager(clocktest.New(testStart), broken))
 	w := postLobby(h, token, `{}`)
 	checkError(t, w, http.StatusInternalServerError, codeInternal)
 	if strings.Contains(w.Body.String(), "secret") {

@@ -26,7 +26,7 @@ type hub struct {
 // through it, or the clients don't hear of it.
 type room struct {
 	lobby *lobbies.Lobby
-	refs  int // connections that use the room
+	refs  int // connections and calls that use the room
 
 	// mu covers a whole step: the change and queueing the new states. So every
 	// client gets its states in order.
@@ -52,6 +52,26 @@ func (h *hub) join(lobby *lobbies.Lobby, p lobbies.Player, c *wsConn) (*room, in
 func (h *hub) disconnect(r *room, seat int, c *wsConn) {
 	defer h.release(r)
 	r.disconnect(seat, c)
+}
+
+// changed tells the clients about a change that came from no connection. The
+// caller must hold no lock.
+func (h *hub) changed(lobby *lobbies.Lobby) {
+	if r, ok := h.find(lobby); ok {
+		defer h.release(r)
+		r.changed()
+	}
+}
+
+// find is acquire, but only for a room that is already there.
+func (h *hub) find(lobby *lobbies.Lobby) (*room, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r, ok := h.rooms[lobby]
+	if ok {
+		r.refs++
+	}
+	return r, ok
 }
 
 func (h *hub) acquire(lobby *lobbies.Lobby) *room {
@@ -82,9 +102,6 @@ func (r *room) join(p lobbies.Player, c *wsConn) (int, error) {
 	defer r.mu.Unlock()
 	seat, err := r.lobby.Join(p)
 	if err != nil {
-		return 0, err
-	}
-	if err := r.lobby.SetConnected(seat, true); err != nil {
 		return 0, err
 	}
 	if old := r.conns[seat]; old != nil {
@@ -137,6 +154,20 @@ func (r *room) disconnect(seat int, c *wsConn) {
 	if err := r.lobby.SetConnected(seat, false); err == nil {
 		r.broadcast()
 	}
+}
+
+// changed sends the new states, or closes all connections if the lobby is gone.
+func (r *room) changed() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.lobby.Closed() {
+		r.broadcast()
+		return
+	}
+	for _, c := range r.conns {
+		c.finish(nil, websocket.CloseNormalClosure)
+	}
+	clear(r.conns)
 }
 
 // broadcast sends every connected seat its own view. It needs mu to be held.

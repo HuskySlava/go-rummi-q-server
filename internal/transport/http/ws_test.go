@@ -417,6 +417,73 @@ func TestWSStartNotReady(t *testing.T) {
 	clients[1].wantQuiet()
 }
 
+// ## Time ##
+
+func TestWSTurnTimeout(t *testing.T) {
+	s := newWSServer(t)
+	clients, states := s.start("Ada", "Linus")
+	turn := states[0].Game.TurnSeat
+	checkDeadline := func(states []lobbies.State, want time.Time) {
+		t.Helper()
+		for i, state := range states {
+			if got := state.Game.TurnEndsAt; got == nil || !got.Equal(want) {
+				t.Errorf("client %d: the turn ends at %v, want %v", i, got, want)
+			}
+		}
+	}
+	checkDeadline(states, testStart.Add(60*time.Second))
+
+	s.clock.Advance(60 * time.Second)
+	after := readStates(clients) // checks that nobody sees the other's drawn tile
+	checkDeadline(after, testStart.Add(120*time.Second))
+	for i, state := range after {
+		last := state.Game.Last
+		if last == nil || last.Action != game.ActionTimeout || last.Seat != turn || len(last.Tiles) != 0 {
+			t.Errorf("client %d: last move = %+v, want a timeout of seat %d", i, last, turn)
+		}
+		if state.Game.TurnSeat != 1-turn {
+			t.Errorf("client %d: the turn did not move", i)
+		}
+	}
+	if got := len(after[turn].You.Rack); got != 15 {
+		t.Errorf("%d tiles after the timeout, want 15", got)
+	}
+	if got := len(after[1-turn].You.Rack); got != 14 {
+		t.Errorf("the other player has %d tiles, want 14", got)
+	}
+}
+
+func TestWSSeatRelease(t *testing.T) {
+	s := newWSServer(t)
+	clients := s.join("Ada", "Linus")
+	_ = clients[1].socket.Close()
+	if got := clients[0].state().Seats; len(got) != 2 || got[1].Connected {
+		t.Errorf("seats = %+v, want seat 1 disconnected", got)
+	}
+	s.clock.Advance(30*time.Second - 1)
+	clients[0].wantQuiet()
+	s.clock.Advance(1)
+	if got := clients[0].state().Seats; len(got) != 1 || got[0].Name != "Ada" {
+		t.Errorf("seats = %+v, want only Ada", got)
+	}
+}
+
+func TestWSLeaverTimesOutAtOnce(t *testing.T) {
+	s := newWSServer(t)
+	clients, states := s.start("Ada", "Linus")
+	clients[1].sendText(`{"type": "leave"}`)
+	clients[0].state()
+	if states[0].Game.TurnSeat == 0 {
+		clients[0].sendText(`{"type": "draw"}`)
+		clients[0].state()
+	}
+	s.clock.Advance(0)
+	got := clients[0].state().Game
+	if got.Last == nil || got.Last.Seat != 1 || got.Last.Action != game.ActionTimeout || got.TurnSeat != 0 {
+		t.Errorf("game = %+v, last move %+v; want a timeout of seat 1", got, got.Last)
+	}
+}
+
 // ## Bad input and silence ##
 
 func TestWSBadMessages(t *testing.T) {

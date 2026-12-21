@@ -133,8 +133,7 @@ func (l *Lobby) gameState() *GameState {
 	for i, meld := range table {
 		state.Table[i] = tileIDs(meld)
 	}
-	if !l.turnEndsAt.IsZero() {
-		endsAt := l.turnEndsAt
+	if endsAt, ok := l.deadline(); ok {
 		state.TurnEndsAt = &endsAt
 	}
 	if last, ok := l.game.Last(); ok {

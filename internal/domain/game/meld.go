@@ -14,7 +14,7 @@ func (tiles Meld) isAscendingSeries() bool {
 	// Meld series should be a series of consecutive numbers
 	for i := 0; i+1 < len(tiles); i++ {
 		isJoker := tiles[i].IsJoker() || tiles[i+1].IsJoker()
-		if !isJoker && tiles[i].Value+1 != tiles[i+1].Value {
+		if !isJoker && tiles[i].Number()+1 != tiles[i+1].Number() {
 			return false
 		}
 	}
@@ -28,10 +28,10 @@ func (tiles Meld) isUniqueColors() bool {
 
 	for _, v := range tiles {
 		if !v.IsJoker() {
-			if seen[v.Color] {
+			if seen[v.Color()] {
 				return false
 			}
-			seen[v.Color] = true
+			seen[v.Color()] = true
 		}
 	}
 
@@ -52,7 +52,7 @@ func (tiles Meld) isGroup() bool {
 	foundNoneJoker := false
 	for i, v := range tiles {
 		if !v.IsJoker() {
-			expectedValue = v.Value
+			expectedValue = v.Number()
 			checkFromIndex = i
 			foundNoneJoker = true
 			break
@@ -66,7 +66,7 @@ func (tiles Meld) isGroup() bool {
 
 	// All tiles in a Meld group must be of the same value
 	for _, t := range tiles[checkFromIndex:] {
-		if t.Value != expectedValue && !t.IsJoker() {
+		if t.Number() != expectedValue && !t.IsJoker() {
 			return false
 		}
 	}

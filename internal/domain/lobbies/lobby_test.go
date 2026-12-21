@@ -20,8 +20,12 @@ func newClock() *clocktest.Fake {
 }
 
 func newTestManager() (*Manager, *clocktest.Fake) {
+	return newThinkingManager(ThinkTime{})
+}
+
+func newThinkingManager(think ThinkTime) (*Manager, *clocktest.Fake) {
 	c := newClock()
-	return NewManager(c, rand.NewChaCha8([32]byte{1})), c
+	return NewManager(c, rand.NewChaCha8([32]byte{1}), think), c
 }
 
 func player(i int) Player {
@@ -338,7 +342,7 @@ func TestStart(t *testing.T) {
 
 func TestStartWithoutRandom(t *testing.T) {
 	// Enough for the code, not for the seed of the game.
-	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)))
+	m := NewManager(newClock(), bytes.NewReader(make([]byte, codeLength)), ThinkTime{})
 	l := newLobby(t, m, 60, 2)
 	readyAll(t, l)
 	checkUnchanged(t, l, func() {

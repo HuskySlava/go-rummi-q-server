@@ -559,7 +559,7 @@ func TestReconnectCancelsTheRemoval(t *testing.T) {
 
 func TestRefusedCodeLeavesNoTimer(t *testing.T) {
 	c := newClock()
-	m := NewManager(c, zeroReader{}) // every code is the same
+	m := NewManager(c, zeroReader{}, ThinkTime{}) // every code is the same
 	if _, err := m.Create(0); err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +590,7 @@ func TestStaleTimerDoesNothing(t *testing.T) {
 		t.Fatalf("next event = %+v, want the end of the turn", turnEnd)
 	}
 	g.do(g.Draw(g.turn()))
-	for _, kind := range []eventKind{eventTurn, eventRelease, eventRemove} {
+	for _, kind := range []eventKind{eventTurn, eventBot, eventRelease, eventRemove} {
 		fire(version, event{kind: kind, at: turnEnd.at})
 	}
 	g.wantOpen()

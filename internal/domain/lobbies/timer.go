@@ -1,6 +1,12 @@
 package lobbies
 
-import "time"
+import (
+	"errors"
+	"log"
+	"time"
+
+	"go-rummi-q-server/internal/domain/bot"
+)
 
 const (
 	// disconnectedTurn is what a disconnected player gets in a lobby without a
@@ -19,6 +25,7 @@ const (
 	eventRemove            // close the lobby
 	eventRelease           // free a seat
 	eventTurn              // end the current turn
+	eventBot               // let the bot whose turn it is move
 )
 
 // event is something that happens unless the lobby changes first.
@@ -64,7 +71,7 @@ func (l *Lobby) rearm() {
 }
 
 // nextEvent returns the earliest event, or one of kind eventNone. On a tie,
-// removal goes before release, and release before the turn.
+// removal goes before release, and release before the turn or the bot.
 func (l *Lobby) nextEvent() event {
 	var next event
 	consider := func(e event) {
@@ -84,15 +91,17 @@ func (l *Lobby) nextEvent() event {
 			}
 		}
 	case StatusPlaying:
-		if at, ok := l.turnTimeout(); ok {
+		if l.seats[l.game.TurnSeat()].bot {
+			consider(event{kind: eventBot, at: l.turnStartedAt.Add(l.botThink)})
+		} else if at, ok := l.turnTimeout(); ok {
 			consider(event{kind: eventTurn, at: at})
 		}
 	}
 	return next
 }
 
-// turnTimeout returns when the current turn ends by itself, and false if it
-// doesn't. It needs a running game.
+// turnTimeout returns when the current turn of a human ends by itself, and false
+// if it doesn't. It needs a running game.
 func (l *Lobby) turnTimeout() (time.Time, bool) {
 	s := l.seats[l.game.TurnSeat()]
 	if s.left {
@@ -101,7 +110,7 @@ func (l *Lobby) turnTimeout() (time.Time, bool) {
 	if at, ok := l.deadline(); ok {
 		return at, true
 	}
-	if s.bot || s.connected {
+	if s.connected {
 		return time.Time{}, false
 	}
 	from := l.turnStartedAt
@@ -155,8 +164,51 @@ func (l *Lobby) apply(version int, e event) bool {
 	case eventTurn:
 		l.game.Timeout()
 		l.moved()
+	case eventBot:
+		l.moveBot()
 	}
 	return true
+}
+
+// moveBot makes the move of the bot whose turn it is, through the same checks as
+// a human's. The turn always ends, or the timer would fire again at once.
+func (l *Lobby) moveBot() {
+	seat := l.game.TurnSeat()
+	action := l.move(l.botView(seat), l.botRandom)
+	if !action.IsDraw() {
+		table := make([][]string, len(action.Table))
+		for i, m := range action.Table {
+			table[i] = tileIDs(m)
+		}
+		err := l.play(seat, table)
+		if err == nil {
+			return
+		}
+		l.logRefusedBot("play", err)
+	}
+	if err := l.draw(seat); err != nil {
+		l.logRefusedBot("draw", err)
+		l.game.Timeout()
+		l.moved()
+	}
+}
+
+// botView returns what the bot in the seat may know, and nothing about the other
+// racks or the pool.
+func (l *Lobby) botView(seat int) bot.View {
+	view := bot.View{Rack: l.game.Rack(seat), Melded: l.game.Melded(seat)}
+	for _, m := range l.game.Table() {
+		view.Table = append(view.Table, m)
+	}
+	return view
+}
+
+// logRefusedBot reports a bug in the bot. It logs no tiles.
+func (l *Lobby) logRefusedBot(move string, err error) {
+	var refused *Error
+	if errors.As(err, &refused) {
+		log.Printf("Lobby %s: refused the %s of a bot: %s %s", l.code, move, refused.Code, refused.Detail)
+	}
 }
 
 func (l *Lobby) anyoneConnected() bool {

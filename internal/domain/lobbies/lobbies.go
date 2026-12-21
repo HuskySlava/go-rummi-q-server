@@ -1,12 +1,18 @@
 package lobbies
 
 import (
+	cryptorand "crypto/rand"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"go-rummi-q-server/internal/domain/game"
+	"math/rand/v2"
 	"sync"
 	"time"
 )
+
+// maxSeats is the most players a game can have.
+const maxSeats = 4
 
 var (
 	lobbies   = make(map[uuid.UUID]*Lobby)
@@ -61,6 +67,10 @@ func (l *Lobby) join(playerName string, rawPlayerID string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if len(l.Players) >= maxSeats {
+		return errors.New("lobby is full")
+	}
+
 	playerId, err := game.ConvertRawPlayerID(rawPlayerID)
 	if err != nil {
 		return err
@@ -76,8 +86,15 @@ func (l *Lobby) join(playerName string, rawPlayerID string) error {
 
 	// More than 1 player joined, game is ready to start
 	if len(l.Players) > 1 {
-		var err error
-		l.Game, err = game.NewGame(l.Players)
+		r, err := newRand()
+		if err != nil {
+			return err
+		}
+		seats := make([]int, len(l.Players))
+		for i := range seats {
+			seats[i] = i
+		}
+		l.Game, err = game.New(seats, r)
 		if err != nil {
 			return err
 		}
@@ -89,6 +106,15 @@ func (l *Lobby) join(playerName string, rawPlayerID string) error {
 }
 
 // ## helpers ##
+
+// newRand returns a random source that players cannot predict.
+func newRand() (*rand.Rand, error) {
+	var seed [32]byte
+	if _, err := cryptorand.Read(seed[:]); err != nil {
+		return nil, fmt.Errorf("seed random source: %w", err)
+	}
+	return rand.New(rand.NewChaCha8(seed)), nil
+}
 
 func LobbyExists(id uuid.UUID) bool {
 	// Block writing to lobbies while you read from it

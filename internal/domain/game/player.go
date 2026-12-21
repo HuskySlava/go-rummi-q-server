@@ -16,7 +16,6 @@ type Player struct {
 	WinAmount  int
 	LoseAmount int
 	WinRate    float32
-	Hand       []Tile
 }
 
 var (
@@ -37,7 +36,6 @@ func AddPlayer(playerID PlayerID, playerName string) *Player {
 		WinAmount:  0,
 		LoseAmount: 0,
 		WinRate:    0,
-		Hand:       []Tile{},
 	}
 	players[player.ID] = player
 

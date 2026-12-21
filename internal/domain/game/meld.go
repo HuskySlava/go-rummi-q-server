@@ -1,80 +1,104 @@
 package game
 
+// Meld is an ordered list of tiles on the table. The order matters: a joker in
+// a run takes its number from its position.
 type Meld []Tile
 
+// MinMeldLength is the fewest tiles a run or a group can have.
 const MinMeldLength = 3
 
-func (tiles Meld) isAscendingSeries() bool {
+// maxGroupLength is one tile per colour, jokers included.
+const maxGroupLength = 4
 
-	// Validate length
-	if len(tiles) < MinMeldLength {
-		return false
-	}
+// Kind says what a meld is.
+type Kind int
 
-	// Meld series should be a series of consecutive numbers
-	for i := 0; i+1 < len(tiles); i++ {
-		isJoker := tiles[i].IsJoker() || tiles[i+1].IsJoker()
-		if !isJoker && tiles[i].Number()+1 != tiles[i+1].Number() {
-			return false
-		}
+// The kinds of meld. The zero Kind is Invalid.
+const (
+	Invalid Kind = iota
+	Run
+	Group
+)
+
+// Classify returns the kind of the meld and its value, or Invalid and 0. A
+// joker counts as the number it stands for. If the meld is both a run and a
+// group, the higher value wins, and Run wins a tie.
+//
+// It looks only at the meld itself, not at whether a tile is used twice.
+func Classify(m Meld) (kind Kind, value int) {
+	if v, ok := runValue(m); ok {
+		kind, value = Run, v
 	}
-	return true
+	if v, ok := groupValue(m); ok && v > value {
+		kind, value = Group, v
+	}
+	return kind, value
 }
 
-func (tiles Meld) isUniqueColors() bool {
-
-	// Map of existing colors
-	seen := make(map[Color]bool)
-
-	for _, v := range tiles {
-		if !v.IsJoker() {
-			if seen[v.Color()] {
-				return false
-			}
-			seen[v.Color()] = true
-		}
-	}
-
-	return true
+// Valid reports whether the meld is a run or a group.
+func (m Meld) Valid() bool {
+	kind, _ := Classify(m)
+	return kind != Invalid
 }
 
-func (tiles Meld) isGroup() bool {
-
-	// Validate length
-	if len(tiles) < MinMeldLength {
-		return false
+// runValue returns the value of the meld as a run, and false if it is not one.
+// The tiles are checked in the order given, never sorted.
+func runValue(m Meld) (int, bool) {
+	first := m.firstReal()
+	if len(m) < MinMeldLength || first < 0 {
+		return 0, false
 	}
 
-	var expectedValue int
-	var checkFromIndex int
+	// One real tile fixes the number of every position, jokers included.
+	start := m[first].Number() - first
+	if start < 1 || start+len(m)-1 > maxNumber {
+		return 0, false
+	}
 
-	// Find first none Joker value and index in Meld
-	foundNoneJoker := false
-	for i, v := range tiles {
-		if !v.IsJoker() {
-			expectedValue = v.Number()
-			checkFromIndex = i
-			foundNoneJoker = true
-			break
+	value := 0
+	for i, t := range m {
+		number := start + i
+		if !t.IsJoker() && (t.Number() != number || t.Color() != m[first].Color()) {
+			return 0, false
 		}
+		value += number
 	}
-
-	// All jokers (Impossible on classic rules, future-proof for custom rules)
-	if !foundNoneJoker {
-		return true
-	}
-
-	// All tiles in a Meld group must be of the same value
-	for _, t := range tiles[checkFromIndex:] {
-		if t.Number() != expectedValue && !t.IsJoker() {
-			return false
-		}
-	}
-
-	// Proceed with color check
-	return tiles.isUniqueColors()
+	return value, true
 }
 
-func (tiles Meld) IsValid() bool {
-	return tiles.isAscendingSeries() || tiles.isGroup()
+// groupValue returns the value of the meld as a group, and false if it is not
+// one.
+func groupValue(m Meld) (int, bool) {
+	first := m.firstReal()
+	if len(m) < MinMeldLength || len(m) > maxGroupLength || first < 0 {
+		return 0, false
+	}
+
+	// The zero Tile has number 0 and is not a tile.
+	number := m[first].Number()
+	if number < 1 || number > maxNumber {
+		return 0, false
+	}
+
+	seen := make(map[Color]bool, maxGroupLength)
+	for _, t := range m {
+		if t.IsJoker() {
+			continue
+		}
+		if t.Number() != number || seen[t.Color()] {
+			return 0, false
+		}
+		seen[t.Color()] = true
+	}
+	return number * len(m), true
+}
+
+// firstReal returns the index of the first tile that is not a joker, or -1.
+func (m Meld) firstReal() int {
+	for i, t := range m {
+		if !t.IsJoker() {
+			return i
+		}
+	}
+	return -1
 }

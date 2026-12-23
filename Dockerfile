@@ -2,7 +2,7 @@
 
 # The build runs on the host's platform and cross-compiles for the target. The Go
 # version is the one in go.mod.
-FROM --platform=$BUILDPLATFORM golang:1.25.14-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

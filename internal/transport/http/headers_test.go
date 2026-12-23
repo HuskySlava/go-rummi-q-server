@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"go-rummi-q-server/internal/store"
 )
 
 const goodOrigin, badOrigin = "https://play.test", "https://other.test"
@@ -39,6 +41,11 @@ func TestCORS(t *testing.T) {
 		{"refused", badOrigin, false, false},
 		{"null", "null", false, false},
 		{"missing", "", false, false},
+		{"look-alike", "https://play.test.other.test", false, false},
+		{"name before it", "https://evil-play.test", false, false},
+		{"other port", "https://play.test:8443", false, false},
+		{"other scheme", "http://play.test", false, false},
+		{"preflight other scheme", "http://play.test", true, false},
 		{"preflight allowed", goodOrigin, true, true},
 		{"preflight refused", badOrigin, true, false},
 		{"preflight without origin", "", true, false},
@@ -82,6 +89,13 @@ func TestCORS(t *testing.T) {
 	}
 }
 
+func TestCORSWithTwoOrigins(t *testing.T) {
+	for _, origins := range [][]string{{goodOrigin, badOrigin}, {badOrigin, goodOrigin}} {
+		w := sendFrom(newOriginRouter(), "192.0.2.1:1000", "GET", "/api/health", http.Header{"Origin": origins})
+		checkHeaders(t, w.Header(), map[string]string{"Vary": "Origin", "Access-Control-Allow-Origin": ""})
+	}
+}
+
 func TestPreflightForEveryRoute(t *testing.T) {
 	h := newOriginRouter()
 	for _, path := range []string{"/api/players", "/api/players/me", "/api/lobbies", "/api/lobbies/K7QM2P", "/api/leaderboard"} {
@@ -121,6 +135,38 @@ func TestSecurityHeaders(t *testing.T) {
 			"Strict-Transport-Security": "",
 		})
 	}
+}
+
+func TestCacheControl(t *testing.T) {
+	st := store.NewMemory()
+	h := newTestRouter(func(d *Deps) { d.Leaderboard = st })
+	created := postPlayer(h, `{"name": "Ada"}`)
+	token, _ := parseObject(t, created.Body.String())["token"].(string)
+	authorized := map[string]string{"Authorization": "Bearer " + token, "Content-Type": jsonType}
+
+	for _, tt := range []struct {
+		name   string
+		got    *httptest.ResponseRecorder
+		status int
+		want   string
+	}{
+		{"new player", created, http.StatusCreated, "no-store"},
+		{"own player", send(h, "GET", "/api/players/me", "", authorized), http.StatusOK, "no-store"},
+		{"new lobby", send(h, "POST", "/api/lobbies", `{}`, authorized), http.StatusCreated, "no-store"},
+		{"bad request", postPlayer(h, `{}`), http.StatusBadRequest, "no-store"},
+		{"unauthorized", getMe(h, ""), http.StatusUnauthorized, "no-store"},
+		{"not found", send(h, "GET", "/nothing", "", nil), http.StatusNotFound, "no-store"},
+		{"leaderboard", send(h, "GET", "/api/leaderboard", "", nil), http.StatusOK, "max-age=10"},
+	} {
+		if tt.got.Code != tt.status {
+			t.Errorf("%s: status = %d, want %d", tt.name, tt.got.Code, tt.status)
+		}
+		checkHeaders(t, tt.got.Header(), map[string]string{"Cache-Control": tt.want})
+	}
+
+	failing := newTestRouter(func(d *Deps) { d.Leaderboard = failingStore{} })
+	w := send(failing, "GET", "/api/leaderboard", "", nil)
+	checkHeaders(t, w.Header(), map[string]string{"Cache-Control": "no-store"})
 }
 
 func TestStrictTransportSecurity(t *testing.T) {

@@ -10,6 +10,22 @@
 - The player who creates a lobby can switch hints off for everyone in it, with `hints` in `POST /api/lobbies`. The default is on. Every `state` message has the choice in `lobby.hints`.
 - The player who creates a lobby can hide how many tiles the others hold, with `tile_counts` in `POST /api/lobbies`. The default is to show them. When they are hidden, `seats[].tiles` of the others is `null` during a game. Every `state` message has the choice in `lobby.tile_counts`.
 
+**Security**
+- An audit before going live: [what was checked, fixed and left open](docs/AUDIT.md).
+- New limits: 60 lookups of a lobby per minute, 50 open WebSockets per address and 5 per player. Ping and pong frames count as messages, and writing an HTTP answer has a time limit.
+- Names with bidi controls, line separators or nothing to see are refused.
+- A page on the server's own host needs the same scheme for the WebSocket. Behind a TLS proxy without `RQ_TRUST_PROXY=1`, add it to `RQ_ALLOWED_ORIGINS`.
+- Answers of the API are not cached, except the leaderboard.
+
+**Storage**
+- Players in Redis expire after 90 days without use. The leaderboard stays.
+
+**Operations**
+- Warnings when the address of a client is missing or doubtful, and when a limit per address refuses someone.
+- `compose.yaml` publishes the port on `127.0.0.1` only, keeps Redis in an internal network and limits its memory.
+- The Docker image has only the binary. The versions of Go and Redis are fixed, and Go is 1.25.14.
+- CI looks for known vulnerabilities on every push and every week.
+
 ## 1.0.0
 The first version.
 

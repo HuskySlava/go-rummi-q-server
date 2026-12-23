@@ -1,4 +1,4 @@
-// Package ci_test checks the GitHub configuration of the repo.
+// Package ci_test checks the configuration of GitHub and of the containers.
 package ci_test
 
 import (

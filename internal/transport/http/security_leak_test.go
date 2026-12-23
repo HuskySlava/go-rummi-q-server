@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/websocket"
+
 	"go-rummi-q-server/internal/domain/game"
 	"go-rummi-q-server/internal/store"
 )
@@ -72,6 +74,84 @@ func TestLeakArranging(t *testing.T) {
 		if got := slices.Contains(seen, tile); got != (i < 2) {
 			t.Errorf("the other player has seen tile %d of the rack: %v", i, got)
 		}
+	}
+}
+
+// TestLeakAfterReconnect opens a new socket for seat 0 in a game, after its end and
+// after a rematch. Nothing on that socket may have a tile of the other rack. The
+// other player is arranging, so the new socket gets that table too.
+func TestLeakAfterReconnect(t *testing.T) {
+	t.Parallel()
+	l := newSecurityGame(t, anySeed)
+	check := func(when string) {
+		t.Helper()
+		if l.turn() == 0 && l.states[0].Result == nil {
+			l.act(0, jsonDraw)
+		}
+		rack := l.states[1].You.Rack
+		var shown []string
+		if l.states[0].Result == nil {
+			shown = rack[:2]
+			table := append(slices.Clone(l.states[1].Game.Table), shown)
+			l.clients[1].sendText(arrangeMessage(t, table))
+			l.clients[0].wantArranging(1, table)
+		}
+
+		_ = l.clients[0].socket.Close()
+		l.clients[1].state()
+		l.clients[0] = l.hello(l.clients[0].player)
+		l.read()
+		if shown != nil {
+			l.clients[0].next("arranging", &struct{}{})
+		}
+		l.clients[0].wantQuiet()
+
+		tiles := 0
+		for _, data := range l.clients[0].received {
+			for _, tile := range anyTile.FindAllString(string(data), -1) {
+				tiles++
+				if slices.Contains(rack, tile) && !slices.Contains(shown, tile) {
+					t.Errorf("%s: the new socket shows %s, which is in the other rack", when, tile)
+				}
+			}
+		}
+		if tiles == 0 {
+			t.Errorf("%s: no tiles to look at", when)
+		}
+	}
+
+	check("start")
+	for range 6 {
+		l.takeTurn()
+	}
+	check("later")
+	l.playToEnd()
+	check("finished")
+	l.act(0, `{"type": "rematch"}`)
+	check("rematch")
+}
+
+// TestLeakRefusedPlayer checks what someone without a seat gets from a game.
+func TestLeakRefusedPlayer(t *testing.T) {
+	t.Parallel()
+	l := newSecurityGame(t, anySeed)
+	late := l.hello(l.player("Late"))
+	late.wantError("game_in_progress", "")
+	late.wantCloseCode(websocket.ClosePolicyViolation)
+	if len(late.received) != 1 {
+		t.Fatalf("%d messages, want only the error", len(late.received))
+	}
+	text := string(late.received[0])
+	secrets := anyTile.FindAllString(text, -1)
+	for _, c := range l.clients {
+		for _, secret := range []string{c.player.name, c.player.id} {
+			if strings.Contains(text, secret) {
+				secrets = append(secrets, secret)
+			}
+		}
+	}
+	if len(secrets) != 0 {
+		t.Errorf("the error %s has %q", text, secrets)
 	}
 }
 

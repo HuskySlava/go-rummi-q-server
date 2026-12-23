@@ -18,6 +18,7 @@ This runs everything but the search for new fuzz inputs, the benchmarks and the 
 | Security | Attacks a real server over real connections: cheats, leaks, false identities, abuse. After every test it checks that no token got out | `security_*_test.go` in `internal/transport/http` |
 | Protocol | Compares what the server sends with the examples in [the protocol](PROTOCOL.md) | `internal/transport/http`, with the helpers in `internal/protocoltest` |
 | Storage | One suite that every store must pass | `internal/store/storetest` |
+| Configuration | Checks the workflow, the Dockerfile and the compose file as text. It starts no container | `internal/ci` |
 | Documents | Checks links, environment variables, doc comments and the JSON in the protocol | `internal/docs` |
 | Examples | Code for the Go doc that is also run | `example_test.go` in `internal/domain/game` |
 

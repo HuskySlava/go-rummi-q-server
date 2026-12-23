@@ -122,7 +122,7 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub(clocktest.New(testStart))
+	h := newHub(clocktest.New(testStart), slog.New(slog.DiscardHandler))
 	player := lobbies.Player{ID: "p_1", Name: "Ada"}
 	join := func() (*room, int, *wsConn) {
 		t.Helper()
@@ -175,7 +175,7 @@ func newTrackedServer(t *testing.T) (*wsServer, *wsHandler) {
 		t.Fatal(err)
 	}
 
-	handler := newWSHandler(deps, nil)
+	handler := newWSHandler(deps, nil, newWarner(deps.Logger, deps.Now))
 	manager.SetNotify(handler.hub.changed)
 	manager.SetNotifyArranging(handler.hub.arranged)
 	mux := http.NewServeMux()
@@ -254,7 +254,7 @@ func TestClosedLobbyClosesItsConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub(clocktest.New(testStart))
+	h := newHub(clocktest.New(testStart), slog.New(slog.DiscardHandler))
 	h.changed(lobby) // without a room there is nothing to do
 	if len(h.rooms) != 0 {
 		t.Errorf("%d rooms, want 0", len(h.rooms))

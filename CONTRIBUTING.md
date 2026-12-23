@@ -1,7 +1,7 @@
 # Contributing
 
 ## Setup
-You need Go 1.25.4 or later. Docker and Redis are optional. Clone the repo, and from its root:
+You need Go 1.25.14 or later. Docker and Redis are optional. Clone the repo, and from its root:
 
 ```sh
 go run ./cmd
@@ -19,7 +19,7 @@ go build ./...
 go test -race ./...
 ```
 
-CI runs the same on every pull request, and also builds the Docker image and checks the compose file.
+CI runs the same on every pull request, and also builds the Docker image and checks the compose file. On every push and once a week it looks for known vulnerabilities with `govulncheck`. Fix a finding with a newer version, and don't silence the job.
 
 - Every bug fix gets a test, and every rule a case in a table: see [Testing](docs/TESTING.md).
 - Every exported name needs a comment that starts with the name. A test checks that.

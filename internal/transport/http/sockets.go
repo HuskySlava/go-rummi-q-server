@@ -8,36 +8,75 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var errShuttingDown = errors.New("the server is shutting down")
+// The most open WebSockets at the same time.
+const (
+	maxSocketsPerAddress = 50
+	// More than one, so that a player can reconnect while the old sockets are
+	// still closing.
+	maxSocketsPerPlayer = 5
+)
+
+var (
+	errShuttingDown   = errors.New("the server is shutting down")
+	errTooManySockets = errors.New("the address has too many open sockets")
+)
 
 // sockets knows all open WebSockets. http.Server forgets a connection when it
 // becomes a WebSocket, so a shutdown has to close those by itself.
 type sockets struct {
-	mu      sync.Mutex // guards everything below
-	open    map[*socketSlot]struct{}
-	closing bool
-	empty   chan struct{} // closed when the last socket ends; nil if nobody waits
+	mu        sync.Mutex // guards everything below
+	open      map[*socketSlot]struct{}
+	byAddress map[string]int // open sockets, never 0
+	byPlayer  map[string]int // the same, by player id
+	closing   bool
+	empty     chan struct{} // closed when the last socket ends; nil if nobody waits
 }
 
-// socketSlot is the place of one WebSocket handler.
+// socketSlot is the place of one WebSocket handler. The lock of sockets guards it.
 type socketSlot struct {
-	conn *wsConn // nil until the upgrade is done
+	conn    *wsConn // nil until the upgrade is done
+	address string  // from clientKey
+	player  string  // the id, empty until claim
 }
 
-func newSockets() *sockets { return &sockets{open: make(map[*socketSlot]struct{})} }
+func newSockets() *sockets {
+	return &sockets{
+		open:      make(map[*socketSlot]struct{}),
+		byAddress: make(map[string]int),
+		byPlayer:  make(map[string]int),
+	}
+}
 
 // register must be called before the upgrade: until then http.Server waits for
-// the request, so no socket is ever unknown to both. It reports false once the
-// shutdown has begun. After a success, the caller must call unregister.
-func (s *sockets) register() (*socketSlot, bool) {
+// the request, so no socket is ever unknown to both. It fails with errShuttingDown
+// once the shutdown has begun, and with errTooManySockets if the address has too
+// many. After a success, the caller must call unregister.
+func (s *sockets) register(address string) (*socketSlot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
-		return nil, false
+		return nil, errShuttingDown
 	}
-	slot := &socketSlot{}
+	if s.byAddress[address] >= maxSocketsPerAddress {
+		return nil, errTooManySockets
+	}
+	slot := &socketSlot{address: address}
 	s.open[slot] = struct{}{}
-	return slot, true
+	s.byAddress[address]++
+	return slot, nil
+}
+
+// claim counts the socket for the player, once. It reports false if the player has
+// too many already.
+func (s *sockets) claim(slot *socketSlot, playerID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byPlayer[playerID] >= maxSocketsPerPlayer {
+		return false
+	}
+	slot.player = playerID
+	s.byPlayer[playerID]++
+	return true
 }
 
 // attach sets the connection of the slot after the upgrade.
@@ -54,9 +93,21 @@ func (s *sockets) unregister(slot *socketSlot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.open, slot)
+	countDown(s.byAddress, slot.address)
+	if slot.player != "" {
+		countDown(s.byPlayer, slot.player)
+	}
 	if len(s.open) == 0 && s.empty != nil {
 		close(s.empty)
 		s.empty = nil
+	}
+}
+
+// countDown drops a key that reaches 0, so that the map doesn't grow forever.
+func countDown(counts map[string]int, key string) {
+	counts[key]--
+	if counts[key] <= 0 {
+		delete(counts, key)
 	}
 }
 

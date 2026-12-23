@@ -59,6 +59,14 @@ func TestWSOrigin(t *testing.T) {
 		{"other port of the server", http.Header{"Origin": {"http://127.0.0.1:1"}}, false},
 		{"empty", http.Header{"Origin": {""}}, false},
 		{"null", http.Header{"Origin": {"null"}}, false},
+		{"look-alike", http.Header{"Origin": {"https://play-test"}}, false},
+		{"name before it", http.Header{"Origin": {"https://evil-play.test"}}, false},
+		{"other port of the list", http.Header{"Origin": {"https://play.test:8443"}}, false},
+		{"other scheme of the server", http.Header{"Origin": {strings.Replace(s.url, "http:", "https:", 1)}}, false},
+		{"longer than the server", http.Header{"Origin": {s.url + ".other.test"}}, false},
+		{"path after the server", http.Header{"Origin": {s.url + "/"}}, false},
+		{"two headers", http.Header{"Origin": {"https://play.test", "https://other.test"}}, false},
+		{"two good headers", http.Header{"Origin": {"https://play.test", "https://play.test"}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,6 +79,44 @@ func TestWSOrigin(t *testing.T) {
 			}
 			if !tt.ok {
 				checkRefusedUpgrade(t, resp, http.StatusBadRequest, codeBadRequest)
+			}
+		})
+	}
+}
+
+// TestWSSameHostBehindTLS has pages on the host of the server, which is not in the
+// list. Their scheme must be the one that the browser used.
+func TestWSSameHostBehindTLS(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		trustProxy   bool
+		forwarded    string // empty for no header
+		http, secure bool   // which page is allowed
+	}{
+		{"trusted, TLS", true, "https", false, true},
+		{"trusted, no TLS", true, "http", true, false},
+		{"trusted, no header", true, "", true, false},
+		{"not trusted", false, "https", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newWSServer(t, func(d *Deps) { d.TrustProxy = tt.trustProxy })
+			for origin, ok := range map[string]bool{
+				s.url: tt.http,
+				strings.Replace(s.url, "http:", "https:", 1): tt.secure,
+			} {
+				header := http.Header{"Origin": {origin}}
+				if tt.forwarded != "" {
+					header.Set("X-Forwarded-Proto", tt.forwarded)
+				}
+				socket, resp, err := dial(s.url, s.lobby.Code(), header)
+				if err == nil {
+					_ = socket.Close()
+				}
+				if (err == nil) != ok {
+					t.Errorf("%s: dial error = %v, want success: %v", origin, err, ok)
+				} else if !ok {
+					checkRefusedUpgrade(t, resp, http.StatusBadRequest, codeBadRequest)
+				}
 			}
 		})
 	}
@@ -714,14 +760,16 @@ func TestWSMessageLimit(t *testing.T) {
 		wantRefused(c)
 	})
 
-	t.Run("control frames", func(t *testing.T) {
-		s, _ := newServer(t)
-		c := s.join("Ada")[0]
-		for range 20 {
-			if err := c.socket.WriteControl(websocket.PingMessage, nil, time.Now().Add(readTimeout)); err != nil {
-				t.Fatalf("ping: %v", err)
+	for name, kind := range map[string]int{"ping frames": websocket.PingMessage, "pong frames": websocket.PongMessage} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newServer(t)
+			c := s.join("Ada")[0]
+			for range 20 {
+				if err := c.socket.WriteControl(kind, nil, time.Now().Add(readTimeout)); err != nil {
+					t.Fatalf("send: %v", err)
+				}
 			}
-		}
-		wantRefused(c)
-	})
+			wantRefused(c)
+		})
+	}
 }

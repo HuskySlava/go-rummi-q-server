@@ -20,6 +20,11 @@ const (
 	// float64, which is exact up to 2^53: about a million wins and a total
 	// score of about 8 billion per player.
 	rankScoreUnit = 1 << 20
+
+	// playerTTL is how long a player stays without using the token, so that unused
+	// ones don't fill Redis up. It also lets Redis evict them earlier when its
+	// memory is full: with the policy volatile-lru, only keys that expire can go.
+	playerTTL = 90 * 24 * time.Hour
 )
 
 var _ Store = (*Redis)(nil)
@@ -42,7 +47,7 @@ func (s *Redis) standingKey(id string) string { return s.prefix + "standing:" + 
 func (s *Redis) leaderboardKey() string       { return s.prefix + "leaderboard" }
 
 // PutPlayer implements Store. The index entry of a replaced token stays, and
-// PlayerByToken ignores it.
+// PlayerByToken ignores it until it expires.
 func (s *Redis) PutPlayer(ctx context.Context, p Player) error {
 	_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		pipe.HSet(ctx, s.playerKey(p.ID),
@@ -51,7 +56,8 @@ func (s *Redis) PutPlayer(ctx context.Context, p Player) error {
 			"token_hash", p.TokenHash,
 			"created_at", p.CreatedAt.UTC().Format(time.RFC3339Nano),
 		)
-		pipe.Set(ctx, s.tokenKey(p.TokenHash), p.ID, 0)
+		pipe.Expire(ctx, s.playerKey(p.ID), playerTTL)
+		pipe.Set(ctx, s.tokenKey(p.TokenHash), p.ID, playerTTL)
 		return nil
 	})
 	if err != nil {
@@ -60,7 +66,8 @@ func (s *Redis) PutPlayer(ctx context.Context, p Player) error {
 	return nil
 }
 
-// PlayerByToken implements Store.
+// PlayerByToken implements Store. It also renews the time that the player stays.
+// The player is not found if either key is gone: Redis may evict only one.
 func (s *Redis) PlayerByToken(ctx context.Context, token string) (Player, error) {
 	hash := HashToken(token)
 	id, err := s.client.Get(ctx, s.tokenKey(hash)).Result()
@@ -78,6 +85,15 @@ func (s *Redis) PlayerByToken(ctx context.Context, token string) (Player, error)
 	// The player got a new token since this index entry was written.
 	if p.TokenHash != hash {
 		return Player{}, ErrNotFound
+	}
+
+	_, err = s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Expire(ctx, s.playerKey(id), playerTTL)
+		pipe.Expire(ctx, s.tokenKey(hash), playerTTL)
+		return nil
+	})
+	if err != nil {
+		return Player{}, fmt.Errorf("store: renew player: %w", err)
 	}
 	return p, nil
 }
@@ -105,7 +121,8 @@ func (s *Redis) PlayerByID(ctx context.Context, id string) (Player, error) {
 	}, nil
 }
 
-// AddResult implements Store.
+// AddResult implements Store. Never set an expiry on these keys: having none is
+// what keeps Redis from evicting them when its memory is full.
 func (s *Redis) AddResult(ctx context.Context, r Result) error {
 	var wins int64
 	if r.Won {

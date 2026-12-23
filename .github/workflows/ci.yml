@@ -1,16 +1,19 @@
 name: CI
 
+# Every push and every week, for the search for vulnerabilities. The other jobs
+# limit themselves, or they would run twice for a pull request.
 on:
   pull_request:
   push:
-    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
 
-# A newer run of the same branch replaces the older one.
+# A newer run of the same branch and event replaces the older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Naming bash turns on pipefail.
@@ -20,6 +23,7 @@ defaults:
 
 jobs:
   test:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -66,7 +70,24 @@ jobs:
             done
           done
 
+  # A finding needs a newer version of Go or of a module. Don't silence it.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Look for known vulnerabilities
+        # As text, it fails only on those in functions that our code calls.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
   docker:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

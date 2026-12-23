@@ -32,6 +32,22 @@ func getenv(env map[string]string) func(string) string {
 	return func(key string) string { return env[key] }
 }
 
+// TestSafeDefaults also reads the file of the repo.
+func TestSafeDefaults(t *testing.T) {
+	for _, path := range []string{filepath.Join(t.TempDir(), "config.yaml"), "../../config.yaml"} {
+		cfg, err := Load(path, getenv(nil))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.Redis.Password != "" {
+			t.Errorf("%s: the Redis password has a default", path)
+		}
+		if cfg.HTTPConfig.TrustProxy {
+			t.Errorf("%s: a proxy is trusted by default", path)
+		}
+	}
+}
+
 func TestLoad(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "config.yaml")
 	defaultOrigins := []string{"http://localhost:4200"}

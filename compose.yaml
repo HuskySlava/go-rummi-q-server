@@ -1,15 +1,29 @@
-# The server and Redis, for development.
+# The server and Redis, for development. docs/OPERATIONS.md says what is different
+# in production.
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.7-alpine
+    # When the memory is full, the players who were away the longest go first. The
+    # leaderboard never expires, so this policy keeps it, and writes go on working.
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
     volumes:
       - redis-data:/data
+    # Only the server can reach it. Don't publish a port.
+    networks: [data]
     healthcheck:
       # redis-cli can exit with 0 on an error reply, so look at the answer.
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
+    # No cap_drop: the entrypoint starts as root and changes to the user redis.
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m # more than maxmemory, for the copy that Redis makes to save
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 
   # The health check of the server comes from the image.
   server:
@@ -19,8 +33,11 @@ services:
         VERSION: ${VERSION:-dev}
     environment:
       RQ_REDIS_ADDR: redis:6379
+    # Without the address, Docker would open the port to the whole network, also
+    # past a firewall of the host.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    networks: [default, data]
     depends_on:
       redis:
         condition: service_healthy
@@ -30,6 +47,12 @@ services:
     mem_limit: 256m
     cpus: 1.0
     restart: unless-stopped
+    logging: *logging
+
+networks:
+  # No way in or out but through the server.
+  data:
+    internal: true
 
 volumes:
   redis-data:

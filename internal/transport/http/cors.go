@@ -2,7 +2,6 @@ package transport
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -21,14 +20,26 @@ func (o origins) allow(origin string) bool { return o[strings.ToLower(origin)] }
 
 // allowSocket reports whether the request may open a WebSocket. Browsers don't
 // apply CORS to those, so the server must refuse a foreign page itself. Clients
-// that are no browsers send no Origin header.
-func (o origins) allowSocket(r *http.Request) bool {
+// that are no browsers send no Origin header, and nobody honest sends two.
+func (o origins) allowSocket(r *http.Request, trustProxy bool) bool {
 	values := r.Header.Values("Origin")
-	if len(values) == 0 || o.allow(values[0]) {
+	if len(values) == 0 {
 		return true
 	}
-	u, err := url.Parse(values[0])
-	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+	if len(values) > 1 {
+		return false
+	}
+	return o.allow(values[0]) || sameOrigin(values[0], r, trustProxy)
+}
+
+// sameOrigin reports whether the page comes from the address of this server, with
+// the same scheme and port.
+func sameOrigin(origin string, r *http.Request, trustProxy bool) bool {
+	scheme := "http"
+	if overTLS(r, trustProxy) {
+		scheme = "https"
+	}
+	return r.Host != "" && strings.EqualFold(origin, scheme+"://"+r.Host)
 }
 
 // cors tells browsers which pages may read the answers. A page that is not
@@ -38,8 +49,8 @@ func cors(allowed origins, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Add("Vary", "Origin")
-		if origin := r.Header.Get("Origin"); allowed.allow(origin) {
-			h.Set("Access-Control-Allow-Origin", origin)
+		if values := r.Header.Values("Origin"); len(values) == 1 && allowed.allow(values[0]) {
+			h.Set("Access-Control-Allow-Origin", values[0])
 			h.Set("Access-Control-Expose-Headers", "Retry-After")
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				h.Set("Access-Control-Allow-Methods", "GET, POST")

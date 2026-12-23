@@ -16,7 +16,8 @@ type createLobbyRequest struct {
 
 	// Raw, because a *bool can't tell null from missing, and a wrong type would
 	// only get the general message about the JSON.
-	Hints json.RawMessage `json:"hints"`
+	Hints      json.RawMessage `json:"hints"`
+	TileCounts json.RawMessage `json:"tile_counts"`
 }
 
 type lobbyCreatedResponse struct {
@@ -40,13 +41,18 @@ func createLobby(manager *lobbies.Manager, logger *slog.Logger) http.HandlerFunc
 		if req.TurnSeconds != nil {
 			turnSeconds = *req.TurnSeconds
 		}
-		hints, ok := parseHints(req.Hints)
+		hints, ok := parseDefaultTrue(req.Hints)
 		if !ok {
 			writeError(w, http.StatusBadRequest, codeBadRequest, "Hints must be true or false.")
 			return
 		}
+		tileCounts, ok := parseDefaultTrue(req.TileCounts)
+		if !ok {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "Tile counts must be true or false.")
+			return
+		}
 
-		lobby, err := manager.Create(player.ID, turnSeconds, hints)
+		lobby, err := manager.Create(player.ID, turnSeconds, hints, tileCounts)
 		if err != nil {
 			writeLobbyError(w, logger, "create lobby", err)
 			return
@@ -55,9 +61,9 @@ func createLobby(manager *lobbies.Manager, logger *slog.Logger) http.HandlerFunc
 	}
 }
 
-// parseHints returns true for a missing value. It is not ok for anything but
+// parseDefaultTrue returns true for a missing value. It is not ok for anything but
 // true and false.
-func parseHints(raw json.RawMessage) (hints, ok bool) {
+func parseDefaultTrue(raw json.RawMessage) (value, ok bool) {
 	switch string(raw) {
 	case "", "true":
 		return true, true

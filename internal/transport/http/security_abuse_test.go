@@ -270,6 +270,9 @@ func TestAbuseHTTPBodies(t *testing.T) {
 		{"nested hints", "/api/lobbies", `{"hints": ` + nested(2000) + `}`, bad},
 		{"string as hints", "/api/lobbies", `{"hints": "true"}`, bad},
 		{"null as hints", "/api/lobbies", `{"hints": null}`, bad},
+		{"nested tile_counts", "/api/lobbies", `{"tile_counts": ` + nested(2000) + `}`, bad},
+		{"string as tile_counts", "/api/lobbies", `{"tile_counts": "true"}`, bad},
+		{"null as tile_counts", "/api/lobbies", `{"tile_counts": null}`, bad},
 		{"null", "/api/lobbies", `null`, created}, // the same as {}
 		{"list", "/api/lobbies", `[]`, bad},
 		{"invalid UTF-8", "/api/lobbies", "{\"x\": \"\xff\"}", bad},

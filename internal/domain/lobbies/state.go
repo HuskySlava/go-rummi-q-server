@@ -25,6 +25,7 @@ type LobbyState struct {
 	HostSeat    int    `json:"host_seat"`
 	TurnSeconds int    `json:"turn_seconds"`
 	Hints       bool   `json:"hints"`
+	TileCounts  bool   `json:"tile_counts"`
 }
 
 // YouState is what only the receiver of the message may see.
@@ -41,7 +42,7 @@ type SeatState struct {
 	Bot       bool   `json:"bot"`
 	Ready     bool   `json:"ready"`
 	Connected bool   `json:"connected"`
-	Tiles     int    `json:"tiles"`
+	Tiles     *int   `json:"tiles"` // nil when hidden from the receiver
 	Melded    bool   `json:"melded"`
 }
 
@@ -75,7 +76,8 @@ type ScoreState struct {
 }
 
 // View returns the state message for the seat. The rack in it is that seat's
-// own, and empty for a seat that is not in the game.
+// own, and empty for a seat that is not in the game. Without tile counts, only the
+// seat's own count is in it during a game.
 func (l *Lobby) View(seat int) State {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -89,6 +91,7 @@ func (l *Lobby) View(seat int) State {
 			HostSeat:    l.host,
 			TurnSeconds: l.turnSeconds,
 			Hints:       l.hints,
+			TileCounts:  l.tileCounts,
 		},
 		You:   YouState{Seat: seat, Rack: []string{}},
 		Seats: make([]SeatState, 0, maxSeats),
@@ -101,6 +104,7 @@ func (l *Lobby) View(seat int) State {
 				Bot:       s.bot,
 				Ready:     s.ready,
 				Connected: s.bot || s.connected,
+				Tiles:     new(int), // 0 without a game, not null
 			})
 		}
 	}
@@ -112,7 +116,11 @@ func (l *Lobby) View(seat int) State {
 	state.You.Melded = l.game.Melded(seat)
 	for i := range state.Seats {
 		s := &state.Seats[i]
-		s.Tiles = l.game.TileCount(s.Seat)
+		if !l.tileCounts && l.status == StatusPlaying && s.Seat != seat {
+			s.Tiles = nil
+		} else {
+			*s.Tiles = l.game.TileCount(s.Seat)
+		}
 		s.Melded = l.game.Melded(s.Seat)
 	}
 	state.Game = l.gameState()

@@ -8,6 +8,7 @@
 
 **Lobbies**
 - The player who creates a lobby can switch hints off for everyone in it, with `hints` in `POST /api/lobbies`. The default is on. Every `state` message has the choice in `lobby.hints`.
+- The player who creates a lobby can hide how many tiles the others hold, with `tile_counts` in `POST /api/lobbies`. The default is to show them. When they are hidden, `seats[].tiles` of the others is `null` during a game. Every `state` message has the choice in `lobby.tile_counts`.
 
 ## 1.0.0
 The first version.

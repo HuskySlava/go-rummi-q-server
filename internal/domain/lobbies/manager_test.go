@@ -16,7 +16,7 @@ func TestCreateAndGet(t *testing.T) {
 	m, _ := newTestManager()
 	seen := make(map[string]bool)
 	for _, turnSeconds := range []int{0, 30, 60, 120} {
-		l, err := m.Create("p_0", turnSeconds, true)
+		l, err := m.Create("p_0", turnSeconds, true, true)
 		if err != nil {
 			t.Fatalf("Create(%d): %v", turnSeconds, err)
 		}
@@ -46,7 +46,7 @@ func TestCreateAndGet(t *testing.T) {
 func TestCreateRefusesTurnSeconds(t *testing.T) {
 	m, _ := newTestManager()
 	for _, turnSeconds := range []int{-1, 1, 45, 90, 121} {
-		_, err := m.Create("p_0", turnSeconds, true)
+		_, err := m.Create("p_0", turnSeconds, true, true)
 		checkRefused(t, err, CodeBadRequest, "")
 	}
 }
@@ -55,7 +55,7 @@ func TestCreateKeepsHints(t *testing.T) {
 	for _, hints := range []bool{true, false} {
 		t.Run(fmt.Sprint(hints), func(t *testing.T) {
 			m, _ := newTestManager()
-			l, err := m.Create("p_0", 0, hints)
+			l, err := m.Create("p_0", 0, hints, true)
 			must(t, err)
 			check := func(status Status) {
 				t.Helper()
@@ -81,6 +81,57 @@ func TestCreateKeepsHints(t *testing.T) {
 	}
 }
 
+func TestCreateKeepsTileCounts(t *testing.T) {
+	for _, tileCounts := range []bool{true, false} {
+		t.Run(fmt.Sprint(tileCounts), func(t *testing.T) {
+			m, _ := newTestManager()
+			l, err := m.Create("p_0", 0, true, tileCounts)
+			must(t, err)
+			check := func(status Status) {
+				t.Helper()
+				for _, seat := range []int{0, 1, 9} { // nobody has seat 9
+					view := l.View(seat)
+					if view.Lobby.Status != status || view.Lobby.TileCounts != tileCounts {
+						t.Errorf("seat %d: status %s, tile counts %v; want %s, %v",
+							seat, view.Lobby.Status, view.Lobby.TileCounts, status, tileCounts)
+					}
+					for _, s := range view.Seats {
+						hidden := !tileCounts && status == StatusPlaying && s.Seat != seat
+						want := len(l.View(s.Seat).You.Rack)
+						switch {
+						case hidden && s.Tiles != nil:
+							t.Errorf("%s: seat %d sees that seat %d has %d tiles", status, seat, s.Seat, *s.Tiles)
+						case !hidden && s.Tiles == nil:
+							t.Errorf("%s: seat %d doesn't see the tile count of seat %d", status, seat, s.Seat)
+						case !hidden && *s.Tiles != want:
+							t.Errorf("%s: seat %d sees %d tiles of seat %d, want %d", status, seat, *s.Tiles, s.Seat, want)
+						}
+					}
+				}
+			}
+
+			mustJoin(t, l, 0, 0)
+			mustJoin(t, l, 1, 1)
+			check(StatusWaiting)
+			readyAll(t, l)
+			must(t, l.Start(0))
+			check(StatusPlaying)
+			other := string(marshal(t, l.View(0).Seats[1]))
+			if got := strings.Contains(other, `"tiles":null`); got == tileCounts {
+				t.Errorf("the other seat is sent as %s", other)
+			}
+			playToEnd(t, l, func() {
+				if l.View(0).Lobby.Status == StatusPlaying {
+					check(StatusPlaying)
+				}
+			})
+			check(StatusFinished)
+			must(t, l.Rematch(0))
+			check(StatusPlaying)
+		})
+	}
+}
+
 func TestCreateCodes(t *testing.T) {
 	first := []byte{0, 1, 2, 3, 4, 5}
 	script := slices.Concat(
@@ -91,7 +142,7 @@ func TestCreateCodes(t *testing.T) {
 	)
 	m := newManager(newClock(), bytes.NewReader(script), ThinkTime{})
 	for _, want := range []string{"ABCDEF", "9A9ABC"} {
-		l, err := m.Create("p_0", 0, true)
+		l, err := m.Create("p_0", 0, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +152,7 @@ func TestCreateCodes(t *testing.T) {
 	}
 
 	// The script is over.
-	_, err := m.Create("p_0", 0, true)
+	_, err := m.Create("p_0", 0, true, true)
 	checkRefused(t, err, CodeInternal, "")
 	if !errors.Is(err, io.EOF) {
 		t.Errorf("error %v does not wrap the cause", err)
@@ -117,16 +168,16 @@ func (zeroReader) Read(p []byte) (int, error) {
 
 func TestCreateGivesUp(t *testing.T) {
 	m := newManager(newClock(), zeroReader{}, ThinkTime{})
-	if _, err := m.Create("p_0", 0, true); err != nil {
+	if _, err := m.Create("p_0", 0, true, true); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Create("p_0", 0, true)
+	_, err := m.Create("p_0", 0, true, true)
 	checkRefused(t, err, CodeInternal, "")
 }
 
 func wantTooMany(t *testing.T, m *Manager, playerID string) {
 	t.Helper()
-	if _, err := m.Create(playerID, 0, true); !errors.Is(err, ErrTooManyLobbies) {
+	if _, err := m.Create(playerID, 0, true, true); !errors.Is(err, ErrTooManyLobbies) {
 		t.Errorf("create a lobby for %s: error = %v, want ErrTooManyLobbies", playerID, err)
 	}
 }
@@ -135,7 +186,7 @@ func TestLobbiesPerPlayer(t *testing.T) {
 	m, c := newTestManager()
 	create := func(playerID string) *Lobby {
 		t.Helper()
-		l, err := m.Create(playerID, 0, true)
+		l, err := m.Create(playerID, 0, true, true)
 		must(t, err)
 		return l
 	}
@@ -171,7 +222,7 @@ func TestLobbiesPerPlayerInParallel(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			if _, err := m.Create("p_0", 0, true); err == nil {
+			if _, err := m.Create("p_0", 0, true, true); err == nil {
 				created.Add(1)
 			}
 		})
@@ -186,7 +237,7 @@ func TestLobbiesInTotal(t *testing.T) {
 	m, _ := newTestManager()
 	var last *Lobby
 	for i := range 5000 {
-		l, err := m.Create(player(i/5).ID, 0, true)
+		l, err := m.Create(player(i/5).ID, 0, true, true)
 		if err != nil {
 			t.Fatalf("lobby %d: %v", i+1, err)
 		}
@@ -194,7 +245,7 @@ func TestLobbiesInTotal(t *testing.T) {
 	}
 	wantTooMany(t, m, "p_new")
 	m.Remove(last.Code())
-	if _, err := m.Create("p_new", 0, true); err != nil {
+	if _, err := m.Create("p_new", 0, true, true); err != nil {
 		t.Errorf("create after a removal: %v", err)
 	}
 	wantTooMany(t, m, "p_new")
@@ -263,7 +314,7 @@ func TestConcurrentUse(t *testing.T) {
 		wg.Go(func() {
 			// Lobbies that close themselves while others are created.
 			for range 20 {
-				other, err := m.Create(player(i).ID, 0, true)
+				other, err := m.Create(player(i).ID, 0, true, true)
 				if err != nil {
 					t.Errorf("create: %v", err)
 					return

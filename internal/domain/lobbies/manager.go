@@ -109,9 +109,10 @@ func (m *Manager) SetNotifyArranging(fn func(l *Lobby, seat int)) {
 
 // Create opens an empty lobby for the player with the id, who gets no seat yet.
 // turnSeconds is 0 for no timer, 30, 60 or 120. hints says whether the clients
-// offer hints; the lobby only passes it on. Create returns ErrTooManyLobbies
-// while a limit is reached.
-func (m *Manager) Create(playerID string, turnSeconds int, hints bool) (*Lobby, error) {
+// offer hints; the lobby only passes it on. tileCounts says whether the players
+// see during a game how many tiles the others hold. Create returns
+// ErrTooManyLobbies while a limit is reached.
+func (m *Manager) Create(playerID string, turnSeconds int, hints, tileCounts bool) (*Lobby, error) {
 	switch turnSeconds {
 	case 0, 30, 60, 120:
 	default:
@@ -128,6 +129,7 @@ func (m *Manager) Create(playerID string, turnSeconds int, hints bool) (*Lobby, 
 			creator:     playerID,
 			turnSeconds: turnSeconds,
 			hints:       hints,
+			tileCounts:  tileCounts,
 			logger:      m.logger,
 			clock:       m.clock,
 			readRandom:  m.readRandom,

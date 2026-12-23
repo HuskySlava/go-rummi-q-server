@@ -75,6 +75,101 @@ func TestLeakArranging(t *testing.T) {
 	}
 }
 
+// TestLeakTileCounts plays a whole game with hidden tile counts, and checks that
+// nothing that seat 0 receives before the end has the count of seat 1. It compares
+// by structure: the size of the pool or a tile id can have the same digits.
+func TestLeakTileCounts(t *testing.T) {
+	t.Parallel()
+	l := newSecurityGameWith(t, anySeed, `{"turn_seconds": 0, "tile_counts": false}`)
+	a := l.clients[0]
+
+	if l.turn() == 0 {
+		l.act(0, jsonDraw)
+	}
+	table := [][]string{l.states[1].You.Rack[:2]}
+	l.clients[1].sendText(arrangeMessage(t, table))
+	a.wantArranging(1, table)
+	l.checkRefused(0, jsonDraw, "not_your_turn", "") // seat 1 draws after it
+
+	_ = a.socket.Close()
+	l.clients[1].state()
+	again := l.hello(a.player)
+	l.clients[0] = again
+	l.read()
+
+	resp := l.request(l.address(), "GET", "/api/leaderboard", "", "")
+	if entries, ok := parseObject(t, resp.body)["entries"].([]any); !ok || len(entries) != 0 {
+		t.Errorf("the leaderboard during the game is %s, want no entries", resp.body)
+	}
+	resp = l.request(l.address(), "GET", "/api/lobbies/"+l.code, "", "")
+	checkKeys(t, parseObject(t, resp.body), "code", "status", "seats_taken", "seats_total")
+
+	l.playToEnd()
+
+	seen := make(map[string]int) // by type, and by status for a state
+	for _, data := range slices.Concat(a.received, again.received) {
+		message := parseObject(t, string(data))
+		kind, _ := message["type"].(string)
+		switch kind {
+		case "state":
+			lobby, _ := message["lobby"].(map[string]any)
+			kind, _ = lobby["status"].(string)
+			checkSentTileCounts(t, message, kind, len(l.states[1].You.Rack))
+		case "arranging":
+			checkKeys(t, message, "type", "seat", "table")
+		case "error":
+			checkKeys(t, message, "type", "error")
+			inner, _ := message["error"].(map[string]any)
+			checkKeys(t, inner, "code", "message")
+			if text, _ := inner["message"].(string); strings.ContainsAny(text, "0123456789") {
+				t.Errorf("the error has a number: %s", text)
+			}
+		}
+		seen[kind]++
+	}
+	for _, kind := range []string{"waiting", "playing", "finished", "arranging", "error"} {
+		if seen[kind] == 0 {
+			t.Errorf("seat 0 received no message of the kind %q", kind)
+		}
+	}
+}
+
+// checkSentTileCounts checks a raw state for seat 0 in a lobby that hides the tile
+// counts. left is how many tiles seat 1 has at the end of the game.
+func checkSentTileCounts(t *testing.T, state map[string]any, status string, left int) {
+	t.Helper()
+	if status == "waiting" {
+		return // nobody has tiles yet
+	}
+	you, _ := state["you"].(map[string]any)
+	rack, _ := you["rack"].([]any)
+	seats, _ := state["seats"].([]any)
+	if len(seats) != 2 {
+		t.Fatalf("%d seats, want 2", len(seats))
+	}
+	own, _ := seats[0].(map[string]any)
+	other, _ := seats[1].(map[string]any)
+	if own["tiles"] != float64(len(rack)) {
+		t.Errorf("%s: the own count is %v, want %d", status, own["tiles"], len(rack))
+	}
+	got, ok := other["tiles"]
+	if !ok {
+		t.Errorf("%s: the other seat has no key tiles", status)
+	}
+	if status == "finished" {
+		if got != float64(left) {
+			t.Errorf("finished: the other count is %v, want %d", got, left)
+		}
+		return
+	}
+	if got != nil {
+		t.Errorf("%s: seat 0 sees that seat 1 has %v tiles", status, got)
+	}
+	if state["result"] != nil {
+		t.Errorf("%s: there is a result already: %v", status, state["result"])
+	}
+}
+
 // TestLeakToken makes the server say all it can. The end of newSecurityEnv looks
 // for the tokens.
 func TestLeakToken(t *testing.T) {

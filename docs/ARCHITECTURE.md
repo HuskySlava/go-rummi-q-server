@@ -72,6 +72,18 @@ sequenceDiagram
 
 Two kinds of moves don't come from a socket: the timeout of a turn, and the move of a bot. The lobby's timer makes them in `internal/domain/lobbies/timer.go`. A bot's play goes through the same checks as a human's. Afterwards the lobby tells the `Manager`, which calls `hub.changed`, and that sends the new states in the same way.
 
+### While a player arranges
+An `arrange` takes a shorter path, because it is no move:
+1. `handleMessage` calls `room.arrange` and not `act`, so no `state` follows.
+2. `Lobby.Arrange` checks the turn and the tiles, and keeps the table in memory until the turn ends. It doesn't call `changed`: the version, the timer and the game stay as they are.
+3. The room sends it to all other clients, 5 times a second at most for each seat (`internal/transport/http/ws_arrange.go`). Over the limit it starts a timer, which sends the newest table when there is room again.
+
+A client that connects in the middle of a turn gets the last table right after its `state`.
+
+**No `arranging` follows the `state` that ends its turn.** Every one is sent with `room.mu` held, and read from the lobby at that moment. When the turn ends, the lobby forgets the table before the new state is sent, so a late timer finds nothing.
+
+A bot decides on its play once, and `bot.Steps` splits it into one table per meld. The lobby's timer shows them one by one through the same check as a human's `arrange`, and then makes the play. A step doesn't raise the version. The `Manager` reports it to `hub.arranged`. If something else changes the lobby in between, the steps go on at the planned times.
+
 ## The rules that keep it correct
 
 **The server decides everything.** A play names only the table that the player wants. The game works out which tiles are new and whether they come from the player's rack. The seat comes from the token and not from the message.
@@ -88,9 +100,9 @@ Two kinds of moves don't come from a socket: the timeout of a turn, and the move
 
 **Slow clients don't hold up others.** Sending only puts a message in the socket's queue. A client whose queue of 16 messages is full is disconnected.
 
-**A rack has one way out.** Only `Lobby.View` puts a rack in a message, and only that of the seat it is for. Errors never name a tile, and logs never have tiles or tokens.
+**A rack has one way out.** Only `Lobby.View` puts a rack in a message, and only that of the seat it is for. The one exception is on purpose: `Lobby.Arranging` has the rack tiles that the player on turn has put on the table for now, and no others. Errors never name a tile, and logs never have tiles or tokens.
 
-**Time and chance come from outside.** `lobbies.NewManager` takes the clock and the random source, and `transport.Deps` has the clock for the `hello` timeout, the rate limits and the durations in the log. There are two exceptions:
+**Time and chance come from outside.** `lobbies.NewManager` takes the clock and the random source, and `transport.Deps` has the clock for the `hello` timeout, the limit for `arrange`, the rate limits and the durations in the log. There are two exceptions:
 - `players.NewService` always uses `crypto/rand` and the real time. Its own tests replace them inside the package.
 - The deadlines for reading from and writing to a socket use the real time, because the network connection itself enforces them.
 

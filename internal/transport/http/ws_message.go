@@ -18,6 +18,7 @@ const (
 	typeStart     = "start"
 	typePlay      = "play"
 	typeDraw      = "draw"
+	typeArrange   = "arrange"
 	typeRematch   = "rematch"
 	typeLeave     = "leave"
 	typePing      = "ping"
@@ -30,7 +31,7 @@ type clientMessage struct {
 	Token string      `json:"token"` // hello; never log it
 	Ready *bool       `json:"ready"` // ready
 	Seat  *int        `json:"seat"`  // remove_bot
-	Table *[][]string `json:"table"` // play
+	Table *[][]string `json:"table"` // play, arrange
 }
 
 type errorMessage struct {
@@ -58,7 +59,7 @@ func decodeClientMessage(data []byte) (clientMessage, error) {
 		complete = m.Ready != nil
 	case typeRemoveBot:
 		complete = m.Seat != nil
-	case typePlay:
+	case typePlay, typeArrange:
 		complete = m.Table != nil
 	default:
 		return clientMessage{}, badMessage("The message type is unknown.")
@@ -94,8 +95,8 @@ func encodeErrorBody(body errorBody) []byte {
 
 func encodePong() []byte { return encode(pongMessage{Type: "pong"}) }
 
-// encode is only for the message structs of this package and lobbies.State. They
-// hold nothing that can fail to marshal.
+// encode is only for the message structs of this package, lobbies.State and
+// lobbies.Arranging. They hold nothing that can fail to marshal.
 func encode(message any) []byte {
 	data, err := json.Marshal(message)
 	if err != nil {

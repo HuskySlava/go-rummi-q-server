@@ -53,35 +53,39 @@ func (t ThinkTime) pick(r *rand.Rand) time.Duration {
 
 // Manager creates lobbies and finds them by code. It is safe for concurrent use.
 type Manager struct {
-	clock   clock.Clock
-	think   ThinkTime
-	results ResultStore
-	logger  *slog.Logger
+	clock     clock.Clock
+	think     ThinkTime
+	stepPause time.Duration
+	results   ResultStore
+	logger    *slog.Logger
 
 	randomMu sync.Mutex // guards random
 	random   io.Reader
 
-	mu      sync.Mutex // guards everything below
-	lobbies map[string]*Lobby
-	created map[string]int // live lobbies by the id of their creator, never 0
-	notify  func(*Lobby)   // nil if nobody listens
+	mu              sync.Mutex // guards everything below
+	lobbies         map[string]*Lobby
+	created         map[string]int    // live lobbies by the id of their creator, never 0
+	notify          func(*Lobby)      // nil if nobody listens
+	notifyArranging func(*Lobby, int) // the same
 }
 
 // NewManager returns a Manager without lobbies. Lobby codes and shuffles come
 // from random, so it must be crypto/rand outside of tests. It needs no locking
-// of its own. Bots wait for a time in the range of think before they move. The
+// of its own. Bots wait for a time in the range of think before they move, and
+// then stepPause after each meld that they place; with 0 they play at once. The
 // outcome of every finished game goes to results.
 func NewManager(
-	c clock.Clock, random io.Reader, think ThinkTime, results ResultStore, logger *slog.Logger,
+	c clock.Clock, random io.Reader, think ThinkTime, stepPause time.Duration, results ResultStore, logger *slog.Logger,
 ) *Manager {
 	return &Manager{
-		clock:   c,
-		random:  random,
-		think:   think,
-		results: results,
-		logger:  logger,
-		lobbies: make(map[string]*Lobby),
-		created: make(map[string]int),
+		clock:     c,
+		random:    random,
+		think:     think,
+		stepPause: stepPause,
+		results:   results,
+		logger:    logger,
+		lobbies:   make(map[string]*Lobby),
+		created:   make(map[string]int),
 	}
 }
 
@@ -92,6 +96,15 @@ func (m *Manager) SetNotify(fn func(*Lobby)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.notify = fn
+}
+
+// SetNotifyArranging sets the function to call after every step of a bot that
+// places its tiles, with the bot's seat. The table is in Lobby.Arranging. Like
+// that of SetNotify, it is called without any lock held.
+func (m *Manager) SetNotifyArranging(fn func(l *Lobby, seat int)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notifyArranging = fn
 }
 
 // Create opens an empty lobby for the player with the id, who gets no seat yet.
@@ -120,7 +133,9 @@ func (m *Manager) Create(playerID string, turnSeconds int, hints bool) (*Lobby, 
 			readRandom:  m.readRandom,
 			onClosed:    m.forget,
 			onTimed:     m.timed,
+			onArranged:  m.arranged,
 			think:       m.think,
+			stepPause:   m.stepPause,
 			move:        bot.Move,
 			results:     m.results,
 			status:      StatusWaiting,
@@ -211,6 +226,16 @@ func (m *Manager) timed(l *Lobby) {
 	m.mu.Unlock()
 	if notify != nil {
 		notify(l)
+	}
+}
+
+// arranged tells the listener about a step of the bot in the seat.
+func (m *Manager) arranged(l *Lobby, seat int) {
+	m.mu.Lock()
+	notify := m.notifyArranging
+	m.mu.Unlock()
+	if notify != nil {
+		notify(l, seat)
 	}
 }
 

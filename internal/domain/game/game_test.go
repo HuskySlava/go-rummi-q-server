@@ -274,6 +274,67 @@ func TestPlayRefused(t *testing.T) {
 	})
 }
 
+func TestCheckArrangement(t *testing.T) {
+	const group = "r07a b07a k07a"
+	racks := []string{"p07a r01a r02a j1", "p13a p12a"}
+	tests := []struct {
+		name  string
+		seat  int
+		table []string
+		want  Code // empty if accepted
+	}{
+		{"unchanged table", 0, []string{group}, ""},
+		{"own tiles added", 0, []string{group + " p07a", "r01a r02a"}, ""},
+		{"only rearranged", 0, []string{"k07a r07a", "b07a"}, ""},
+		{"invalid melds", 0, []string{"r07a r01a j1", "k07a b07a"}, ""},
+		{"meld of 1 tile", 0, []string{group, "r01a"}, ""},
+		{"whole rack", 0, []string{group, racks[0]}, ""},
+
+		{"out of turn", 1, []string{group, "p13a"}, CodeNotYourTurn},
+		{"unknown seat", 7, []string{group}, CodeNotYourTurn},
+		{"own tile twice", 0, []string{group, "r01a", "r01a"}, CodeDuplicateTile},
+		{"table tile twice", 0, []string{group + " r07a"}, CodeDuplicateTile},
+		{"table tile missing", 0, []string{"r07a b07a"}, CodeTableTilesMissing},
+		{"nothing at all", 0, nil, CodeTableTilesMissing},
+		{"tile of another player", 0, []string{group, "p13a"}, CodeTilesNotOwned},
+		{"tile from the pool", 0, []string{group, "k01a"}, CodeTilesNotOwned},
+		{"empty meld", 0, []string{group, ""}, CodeMeldInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := position{racks: racks, table: []string{group}}.build(t)
+			table := mustTable(t, tt.table...)
+			if tt.want != "" {
+				checkRefused(t, g, tt.want, func() error { return g.CheckArrangement(tt.seat, table) })
+				return
+			}
+			before := clone(g)
+			if err := g.CheckArrangement(tt.seat, table); err != nil {
+				t.Errorf("CheckArrangement() error: %v", err)
+			}
+			if !reflect.DeepEqual(g, before) {
+				t.Errorf("the check changed the game from %+v to %+v", before, g)
+			}
+		})
+	}
+
+	t.Run("empty table", func(t *testing.T) {
+		g := position{racks: racks}.build(t)
+		if err := g.CheckArrangement(0, nil); err != nil {
+			t.Errorf("CheckArrangement() error: %v", err)
+		}
+	})
+	t.Run("zero tile", func(t *testing.T) {
+		g := position{racks: racks}.build(t)
+		checkRefused(t, g, CodeTilesNotOwned, func() error { return g.CheckArrangement(0, [][]Tile{{Tile{}}}) })
+	})
+	t.Run("after the end", func(t *testing.T) {
+		g := position{racks: []string{"r09a r10a r11a", "k02b"}}.build(t)
+		mustPlay(t, g, 0, "r09a r10a r11a")
+		checkRefused(t, g, CodeNotYourTurn, func() error { return g.CheckArrangement(0, g.Table()) })
+	})
+}
+
 func TestPlayErrorMessages(t *testing.T) {
 	seen := make(map[string]Code)
 	for _, code := range allCodes {

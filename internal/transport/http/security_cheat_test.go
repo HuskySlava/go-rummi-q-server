@@ -180,6 +180,69 @@ func TestCheatTurn(t *testing.T) {
 	})
 }
 
+func TestCheatArrange(t *testing.T) {
+	t.Parallel()
+	t.Run("own tile", func(t *testing.T) { // shows that nothing else is wrong with the others
+		t.Parallel()
+		l, p := startMidGame(t)
+		before := l.views()
+		l.clients[p.turn].sendText(arrangeMessage(t, p.legal))
+		l.clients[1-p.turn].wantArranging(p.turn, p.legal)
+		l.checkUnchanged(before)
+		l.checkDraw()
+	})
+
+	tests := []struct {
+		name  string
+		table func(midGame) [][]string
+	}{
+		{"tile in another rack", func(p midGame) [][]string { return p.foreign }},
+		{"tile in the pool", func(p midGame) [][]string { return p.pool }},
+		{"tile that does not exist", func(p midGame) [][]string { return p.unknown }},
+		{"same tile twice", func(p midGame) [][]string {
+			return append(slices.Clone(p.legal), []string{p.ownTile})
+		}},
+		{"dropped table tile", func(p midGame) [][]string { return p.dropped }},
+		{"swapped for the same face", func(p midGame) [][]string { return p.swapped }},
+		{"empty meld", func(p midGame) [][]string { return append(slices.Clone(p.legal), []string{}) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			l, p := startMidGame(t)
+			l.checkRefused(p.turn, arrangeMessage(t, tt.table(p)), codeBadRequest, "")
+		})
+	}
+	t.Run("out of turn", func(t *testing.T) {
+		t.Parallel()
+		l, p := startMidGame(t)
+		l.checkRefused(1-p.turn, arrangeMessage(t, p.foreign), "not_your_turn", "") // it's their own tile
+	})
+	t.Run("after the game finished", func(t *testing.T) {
+		t.Parallel()
+		l := newSecurityGame(t, anySeed)
+		l.playToEnd()
+		l.clock.Advance(time.Second) // for the message limit
+		for seat, state := range l.states {
+			l.checkRefused(seat, arrangeMessage(t, state.Game.Table), "not_your_turn", "")
+		}
+	})
+	t.Run("the answer does not tell where a tile is", func(t *testing.T) {
+		t.Parallel()
+		l, p := startMidGame(t)
+		c := l.clients[p.turn]
+		var answers []string
+		for _, table := range [][][]string{p.foreign, p.pool, p.unknown} {
+			c.sendText(arrangeMessage(t, table))
+			c.wantError(codeBadRequest, "")
+			answers = append(answers, string(c.received[len(c.received)-1]))
+		}
+		if answers[0] != answers[1] || answers[0] != answers[2] {
+			t.Errorf("the answers differ: %q", answers)
+		}
+	})
+}
+
 func TestCheatHost(t *testing.T) {
 	t.Parallel()
 	for name, message := range map[string]string{
@@ -238,6 +301,11 @@ func TestCheatBeforeHello(t *testing.T) {
 		t.Parallel()
 		l, p := startMidGame(t)
 		check(t, l, playMessage(t, p.legal))
+	})
+	t.Run("arrange", func(t *testing.T) {
+		t.Parallel()
+		l, p := startMidGame(t)
+		check(t, l, arrangeMessage(t, p.legal))
 	})
 	t.Run("draw", func(t *testing.T) {
 		t.Parallel()

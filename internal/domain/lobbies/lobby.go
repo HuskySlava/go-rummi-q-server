@@ -60,9 +60,11 @@ type Lobby struct {
 	logger      *slog.Logger
 	clock       clock.Clock
 	readRandom  func([]byte) error
-	onClosed    func(*Lobby) // called without mu after the lobby closed itself
-	onTimed     func(*Lobby) // called without mu after a change made by the timer
+	onClosed    func(*Lobby)      // called without mu after the lobby closed itself
+	onTimed     func(*Lobby)      // called without mu after a change made by the timer
+	onArranged  func(*Lobby, int) // called without mu after a bot in the seat made a step
 	think       ThinkTime
+	stepPause   time.Duration                         // between the steps of a bot; 0 for no steps
 	move        func(bot.View, *rand.Rand) bot.Action // bot.Move outside of tests
 	results     ResultStore                           // never called with mu held
 
@@ -74,6 +76,8 @@ type Lobby struct {
 	turnStartedAt time.Time       // only valid while playing
 	botThink      time.Duration   // from turnStartedAt; only valid in a bot's turn
 	botRandom     *rand.Rand      // for the bots; nil while waiting
+	arranging     *Arranging      // the last one of this turn; nil if there is none
+	plan          *botPlan        // nil unless a bot is placing its tiles
 	idleSince     time.Time       // zero while a human is connected
 	timer         clock.Timer     // for the next event; nil if there is none
 	version       int             // only raised by changed
@@ -313,6 +317,19 @@ func (l *Lobby) play(seat int, table [][]string) error {
 	if err := l.checkTurn(seat); err != nil {
 		return err
 	}
+	melds, err := parseTable(table)
+	if err != nil {
+		return moveError(err)
+	}
+	if err := l.game.Play(seat, melds); err != nil {
+		return moveError(err)
+	}
+	l.moved()
+	return nil
+}
+
+// parseTable converts tile ids to tiles. It fails with a *game.PlayError.
+func parseTable(table [][]string) ([][]game.Tile, error) {
 	melds := make([][]game.Tile, len(table))
 	for i, ids := range table {
 		melds[i] = make([]game.Tile, len(ids))
@@ -320,16 +337,12 @@ func (l *Lobby) play(seat int, table [][]string) error {
 			t, err := game.ParseTile(id)
 			if err != nil {
 				// Nobody owns a tile that doesn't exist.
-				return moveError(&game.PlayError{Code: game.CodeTilesNotOwned})
+				return nil, &game.PlayError{Code: game.CodeTilesNotOwned}
 			}
 			melds[i][j] = t
 		}
 	}
-	if err := l.game.Play(seat, melds); err != nil {
-		return moveError(err)
-	}
-	l.moved()
-	return nil
+	return melds, nil
 }
 
 // draw does the work of Draw.
@@ -435,8 +448,10 @@ func (l *Lobby) newGame() error {
 	return nil
 }
 
-// startTurn sets the times of a new turn.
+// startTurn sets the times of a new turn, and forgets what was only true for the
+// last one. It also runs after the last turn of a game.
 func (l *Lobby) startTurn() {
+	l.arranging, l.plan = nil, nil
 	l.turnStartedAt = l.clock.Now()
 	if l.seats[l.game.TurnSeat()].bot {
 		l.botThink = l.think.pick(l.botRandom)

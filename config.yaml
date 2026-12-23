@@ -1,3 +1,5 @@
 http_config:
   listen_host: ""
   listen_port: 3000
+bot_config:
+  step_pause_ms: 400

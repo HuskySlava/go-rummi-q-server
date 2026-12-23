@@ -148,6 +148,15 @@ func resultState(r game.Result) *ResultState {
 	return &ResultState{WinnerSeat: r.Winner, Reason: r.Reason, Scores: scores}
 }
 
+// meldIDs never returns nil either.
+func meldIDs(melds []game.Meld) [][]string {
+	ids := make([][]string, len(melds))
+	for i, m := range melds {
+		ids[i] = tileIDs(m)
+	}
+	return ids
+}
+
 // tileIDs never returns nil, which would marshal to null.
 func tileIDs(tiles []game.Tile) []string {
 	ids := make([]string, len(tiles))

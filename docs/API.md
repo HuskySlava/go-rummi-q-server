@@ -112,7 +112,21 @@ Linus has no melds worth 30 and has to draw:
 
 Both players see the draw (`"last":{"seat":1,"action":"draw","tiles":[]}`), but only Linus sees the tile, at the end of the rack.
 
-Ada has three 7s and three 8s. That is 45, enough for the initial meld:
+Ada has three 7s and three 8s. That is 45, enough for the initial meld. While Ada is still moving tiles, Linus can watch. This is optional and changes nothing in the game:
+
+```json
+{"type": "arrange", "table": [["b07a", "k07a"]]}
+```
+
+Linus gets the table as it is right now. Ada gets no answer:
+
+```json
+{"type":"arranging","seat":0,"table":[["b07a","k07a"]]}
+```
+
+The melds may be unfinished, but every tile that is on the table must be there. Linus shows this table until the next `state`. The server passes on 5 of these per second at most, and always the newest one in the end. Bots show their moves in the same way.
+
+Then Ada ends the turn with the play itself:
 
 ```json
 {"type": "play", "table": [["b07a", "k07a", "p07b"], ["b08a", "k08b", "p08a"]]}
@@ -194,11 +208,12 @@ A refused message changes nothing, and the socket stays open unless the table sa
 | | `rematch` before the game is over |
 | `not_host` | `add_bot`, `remove_bot`, `start` or `rematch` by another player than the host |
 | `not_ready` | `start` with fewer than 2 seats taken, or with a player who is not ready |
-| `not_your_turn` | `play` or `draw` when it is another seat's turn, before the first game, or after the end |
+| `not_your_turn` | `play`, `draw` or `arrange` when it is another seat's turn, before the first game, or after the end |
 | `invalid_play` | A play against the rules: see below |
 | `bad_request` | The message is not UTF-8, not JSON, has a field of the wrong type, or came in a binary frame |
 | | The `type` is unknown or missing, or a field that the type needs is missing |
 | | A second `hello` |
+| | `arrange` with a table that lacks one of its tiles, has a tile twice, has a tile that is not in your rack, or has an empty meld. The answer doesn't say which |
 | | `remove_bot` for a seat without a bot |
 | | `rematch` before the first game |
 | `not_found` | The lobby was removed in this moment. After a `hello`, the socket is closed |

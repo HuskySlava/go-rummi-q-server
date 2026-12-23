@@ -294,6 +294,8 @@ func checkServerMessage(t *testing.T, data []byte) {
 		protocoltest.SameKeys(t, example("s_error"), mustMarshal(t, message))
 	case "pong":
 		protocoltest.SameKeys(t, example("s_pong"), data)
+	case "arranging":
+		protocoltest.SameKeys(t, example("s_arranging"), data)
 	default:
 		t.Errorf("the protocol has no message like %s", data)
 	}

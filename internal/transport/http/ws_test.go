@@ -564,6 +564,8 @@ func TestWSBadMessages(t *testing.T) {
 		"ready with null":    `{"type": "ready", "ready": null}`,
 		"no seat":            `{"type": "remove_bot"}`,
 		"no table":           `{"type": "play"}`,
+		"arrange, no table":  `{"type": "arrange"}`,
+		"arrange, null":      `{"type": "arrange", "table": null}`,
 		"table of numbers":   `{"type": "play", "table": [[1]]}`,
 		"second hello":       `{"type": "hello", "token": "secret-type"}`,
 		"seat -1":            `{"type": "remove_bot", "seat": -1}`,

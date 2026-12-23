@@ -62,6 +62,8 @@ The [rate limits](../README.md#limits) are in the README. All limits are constan
 |---|---|---|
 | Requests per minute and client | 10, 20, 30 and 300 | `playersPerMinute` and the others in `internal/transport/http/limit.go` |
 | Messages per second and socket | 20 | `messagesPerSecond` in `internal/transport/http/ws_conn.go` |
+| Tables passed on per second while a player arranges * | 5 | `arrangesPerWindow` in `internal/transport/http/ws_arrange.go` |
+| All steps of a bot in one turn | 2.5 seconds | `maxBotSteps` in `internal/domain/lobbies/timer.go`. The pause between them is a [setting](../README.md#settings) |
 | Open lobbies, in total and per creator | 5,000 and 5 | `maxLobbies`, `maxLobbiesPerPlayer` in `internal/domain/lobbies/manager.go` |
 | Request body | 4 KB | `maxBodyBytes` in `internal/transport/http/helpers.go` |
 | Request headers | 16 KB | `newServer` in `internal/transport/http/server.go` |
@@ -124,7 +126,7 @@ Errors that are bugs. Please report them (without the lobby code while the game 
 | `Panic in a handler` | `method`, `path`, `panic` is the message, `stack` where it happened. Only this request failed |
 | `Panic in a WebSocket` | `panic`, `stack`. Only this socket was closed |
 | `Panic in the timer of a lobby` | `lobby`, `panic`, `stack`. If it happened while the timer changed the lobby, the lobby was removed |
-| `Refused the move of a bot` | `lobby`, `move` is `play` or `draw`, `code` and `detail` say why. The bot has drawn instead, and the game goes on |
+| `Refused the move of a bot` | `lobby`, `move` is `play`, `draw` or `arrange`, `code` and `detail` say why. The game goes on: after a refused `play` the bot has drawn instead, and after a refused `arrange` it has skipped its steps and gone straight to the play |
 
 ## Health checks
 `GET /api/health` answers `200` and `{"ok":true}` as long as the process answers requests. **It doesn't check Redis**, so watch the log for errors too.

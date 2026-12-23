@@ -55,6 +55,26 @@ func TestLeakRackDuringGame(t *testing.T) {
 	}
 }
 
+// TestLeakArranging checks that the others see the tiles that a player has put on
+// the table and taken back, but no other tile of the rack.
+func TestLeakArranging(t *testing.T) {
+	t.Parallel()
+	l := newSecurityGame(t, anySeed)
+	turn := l.turn()
+	rack, other := l.states[turn].You.Rack, l.clients[1-turn]
+	for _, table := range [][][]string{{rack[:2]}, {}} {
+		l.clients[turn].sendText(arrangeMessage(t, table))
+		other.wantArranging(turn, table)
+	}
+	l.act(turn, jsonDraw)
+	seen := anyTile.FindAllString(other.bytes.String(), -1)
+	for i, tile := range rack {
+		if got := slices.Contains(seen, tile); got != (i < 2) {
+			t.Errorf("the other player has seen tile %d of the rack: %v", i, got)
+		}
+	}
+}
+
 // TestLeakToken makes the server say all it can. The end of newSecurityEnv looks
 // for the tokens.
 func TestLeakToken(t *testing.T) {

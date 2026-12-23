@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/store"
 )
@@ -132,7 +133,7 @@ func TestPanicDuringAJoinLeavesNothingBehind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub()
+	h := newHub(clocktest.New(testStart))
 	r := h.acquire(lobby)
 	r.conns[3] = nil // sending to it panics
 	func() {

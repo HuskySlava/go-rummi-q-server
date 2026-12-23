@@ -9,11 +9,13 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 - playing a tile twice, taking a tile from the table, or swapping one for its twin;
 - moving out of turn or after the end of the game;
 - a first play that is worth less than 30 or touches the table;
+- showing the others a table (`arrange`) out of turn, with a tile missing or twice, or with a tile that is not in the player's own rack (again with the same answer for all of these tiles);
 - starting a game, adding or removing bots, or a rematch by anyone but the host;
 - any message before a valid `hello`.
 
 **Leaks.**
 - A rack is sent only to its owner. Others see how many tiles it has.
+- While a player arranges the table, the others see which tiles that player puts on it and takes back. That is meant: it is what they would see at a real table. Nothing else of a rack is ever sent.
 - The token is sent once, in the answer to `POST /api/players`. The server stores only its SHA-256 hash, and neither of them is in another answer or in the log.
 - `GET /api/lobbies/{code}` shows no names and no player ids.
 
@@ -26,6 +28,7 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 - Malformed input gets an error and changes nothing: deep nesting, wrong types, `null`, invalid UTF-8 or a binary frame.
 - A socket that doesn't say `hello` within 5 seconds is closed and never takes a seat.
 - When one player uses two sockets, only the newer one can act. A play counts once.
+- At most 5 arranged tables a second are passed on for each player, also over several sockets. The rest is dropped, so nobody can flood the others.
 - Requests, messages and open lobbies have limits: see [Limits](../README.md#limits).
 
 ## What it doesn't protect against

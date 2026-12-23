@@ -120,6 +120,9 @@ func (g *Game) Play(seat int, table [][]Tile) error {
 	if err != nil {
 		return err
 	}
+	if len(played) == 0 {
+		return &PlayError{CodeNoTilePlayed}
+	}
 	for _, m := range table {
 		if !Meld(m).Valid() {
 			return &PlayError{CodeMeldInvalid}
@@ -169,6 +172,23 @@ func (g *Game) Timeout() {
 		return
 	}
 	g.drawOrPass(ActionTimeout)
+}
+
+// CheckArrangement checks a table that the player on turn is still arranging. It
+// must hold every tile of the table once, and else only tiles of the seat's rack.
+// Its melds need not be valid, but none may be empty. A refused table returns a
+// *PlayError. The game never changes.
+func (g *Game) CheckArrangement(seat int, table [][]Tile) error {
+	if !g.isTurn(seat) {
+		return &PlayError{CodeNotYourTurn}
+	}
+	for _, m := range table {
+		if len(m) == 0 {
+			return &PlayError{CodeMeldInvalid}
+		}
+	}
+	_, err := g.playedTiles(g.seats[g.turn].rack, table)
+	return err
 }
 
 // ## Views ##
@@ -295,9 +315,6 @@ func (g *Game) playedTiles(rack []Tile, table [][]Tile) ([]Tile, error) {
 		}
 	}
 
-	if count == 0 {
-		return nil, &PlayError{CodeNoTilePlayed}
-	}
 	for _, t := range rack {
 		owned[t.index] = true
 	}

@@ -50,7 +50,7 @@ func player(i int) Player {
 // newLobby returns a lobby with humans in its first seats.
 func newLobby(t *testing.T, m *Manager, turnSeconds, humans int) *Lobby {
 	t.Helper()
-	l, err := m.Create(player(0).ID, turnSeconds)
+	l, err := m.Create(player(0).ID, turnSeconds, true)
 	if err != nil {
 		t.Fatalf("create lobby: %v", err)
 	}

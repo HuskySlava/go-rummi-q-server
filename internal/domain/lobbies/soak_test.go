@@ -111,7 +111,7 @@ func startBots(t testing.TB, m *Manager, i int) *Lobby {
 // fillWithBots returns a waiting lobby with 4 bots. Seat 0 is still the host.
 func fillWithBots(t testing.TB, m *Manager, i int) *Lobby {
 	t.Helper()
-	l, err := m.Create(player(i).ID, 30)
+	l, err := m.Create(player(i).ID, 30, true)
 	must(t, err)
 	mustJoin(t, l, i, 0)
 	for range maxSeats - 1 {

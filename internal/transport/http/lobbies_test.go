@@ -99,6 +99,51 @@ func TestCreateLobby(t *testing.T) {
 	}
 }
 
+func TestCreateLobbyHints(t *testing.T) {
+	manager := newTestLobbies()
+	h, token := newLobbyRouter(t, manager)
+	tests := []struct {
+		body        string
+		ok          bool
+		hints       bool
+		turnSeconds int
+	}{
+		{`{"hints": true}`, true, true, 60},
+		{`{"hints": false}`, true, false, 60},
+		{`{}`, true, true, 60},
+		{`{"turn_seconds": 30, "hints": false}`, true, false, 30},
+		{body: `{"hints": "true"}`},
+		{body: `{"hints": 1}`},
+		{body: `{"hints": null}`},
+		{body: `{"hints": []}`},
+		{body: `{"hints": {}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.body, func(t *testing.T) {
+			w := postLobby(h, token, tt.body)
+			if !tt.ok {
+				checkError(t, w, http.StatusBadRequest, codeBadRequest)
+				inner, _ := parseObject(t, w.Body.String())["error"].(map[string]any)
+				if got := inner["message"]; got != "Hints must be true or false." {
+					t.Errorf("message = %q", got)
+				}
+				return
+			}
+			if w.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201, body %s", w.Code, w.Body)
+			}
+			code, _ := parseObject(t, w.Body.String())["code"].(string)
+			lobby, ok := manager.Get(code)
+			if !ok {
+				t.Fatalf("no lobby with the code %q", code)
+			}
+			if got := lobby.View(0).Lobby; got.Hints != tt.hints || got.TurnSeconds != tt.turnSeconds {
+				t.Errorf("hints %v, turn seconds %d; want %v, %d", got.Hints, got.TurnSeconds, tt.hints, tt.turnSeconds)
+			}
+		})
+	}
+}
+
 func TestCreateLobbyUnauthorized(t *testing.T) {
 	h, _ := newLobbyRouter(t, newTestLobbies())
 	checkError(t, postLobby(h, "", `{}`), http.StatusUnauthorized, codeUnauthorized)
@@ -142,7 +187,7 @@ func TestTooManyLobbies(t *testing.T) {
 func TestLobbyInfo(t *testing.T) {
 	manager := newTestLobbies()
 	h, _ := newLobbyRouter(t, manager)
-	lobby, err := manager.Create("p_1", 60)
+	lobby, err := manager.Create("p_1", 60, true)
 	if err != nil {
 		t.Fatal(err)
 	}

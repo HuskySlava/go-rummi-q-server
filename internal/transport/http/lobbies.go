@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,10 @@ const defaultTurnSeconds = 60
 
 type createLobbyRequest struct {
 	TurnSeconds *int `json:"turn_seconds"` // a pointer, because 0 is not the default
+
+	// Raw, because a *bool can't tell null from missing, and a wrong type would
+	// only get the general message about the JSON.
+	Hints json.RawMessage `json:"hints"`
 }
 
 type lobbyCreatedResponse struct {
@@ -35,13 +40,31 @@ func createLobby(manager *lobbies.Manager, logger *slog.Logger) http.HandlerFunc
 		if req.TurnSeconds != nil {
 			turnSeconds = *req.TurnSeconds
 		}
+		hints, ok := parseHints(req.Hints)
+		if !ok {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "Hints must be true or false.")
+			return
+		}
 
-		lobby, err := manager.Create(player.ID, turnSeconds)
+		lobby, err := manager.Create(player.ID, turnSeconds, hints)
 		if err != nil {
 			writeLobbyError(w, logger, "create lobby", err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, lobbyCreatedResponse{Code: lobby.Code()})
+	}
+}
+
+// parseHints returns true for a missing value. It is not ok for anything but
+// true and false.
+func parseHints(raw json.RawMessage) (hints, ok bool) {
+	switch string(raw) {
+	case "", "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
 	}
 }
 

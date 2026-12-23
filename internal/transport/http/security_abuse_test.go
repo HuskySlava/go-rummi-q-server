@@ -238,7 +238,10 @@ func TestAbuseHTTPBodies(t *testing.T) {
 		{"string as turn_seconds", "/api/lobbies", `{"turn_seconds": "60"}`, bad},
 		{"huge turn_seconds", "/api/lobbies", `{"turn_seconds": 1` + strings.Repeat("0", 100) + `}`, bad},
 		{"null as turn_seconds", "/api/lobbies", `{"turn_seconds": null}`, created}, // the default
-		{"null", "/api/lobbies", `null`, created},                                   // the same as {}
+		{"nested hints", "/api/lobbies", `{"hints": ` + nested(2000) + `}`, bad},
+		{"string as hints", "/api/lobbies", `{"hints": "true"}`, bad},
+		{"null as hints", "/api/lobbies", `{"hints": null}`, bad},
+		{"null", "/api/lobbies", `null`, created}, // the same as {}
 		{"list", "/api/lobbies", `[]`, bad},
 		{"invalid UTF-8", "/api/lobbies", "{\"x\": \"\xff\"}", bad},
 	} {

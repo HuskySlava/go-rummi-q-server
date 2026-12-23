@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -241,6 +242,44 @@ func TestWSReconnect(t *testing.T) {
 	rack := readStates(clients)[1].You.Rack
 	if got := reconnect().You.Rack; len(got) != 14 || !slices.Equal(got, rack) {
 		t.Errorf("rack = %v after a reconnect, want %v", got, rack)
+	}
+}
+
+func TestWSHints(t *testing.T) {
+	for _, hints := range []bool{true, false} {
+		t.Run(fmt.Sprint(hints), func(t *testing.T) {
+			var manager *lobbies.Manager
+			s := newWSServer(t, func(d *Deps) { manager = d.Lobbies })
+			lobby, err := manager.Create("p_host", 60, hints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.lobby = lobby
+			check := func(states []lobbies.State) {
+				t.Helper()
+				for i, state := range states {
+					if state.Lobby.Hints != hints {
+						t.Errorf("client %d: hints = %v, want %v", i, state.Lobby.Hints, hints)
+					}
+				}
+			}
+
+			token := s.token("Linus")
+			clients := s.join("Ada")
+			clients = append(clients, s.hello(token))
+			check(readStates(clients))
+			for _, c := range clients {
+				c.sendText(`{"type": "ready", "ready": true}`)
+				check(readStates(clients))
+			}
+			clients[0].sendText(`{"type": "start"}`)
+			check(readStates(clients))
+
+			_ = clients[1].socket.Close()
+			check([]lobbies.State{clients[0].state()})
+			clients[1] = s.hello(token)
+			check(readStates(clients))
+		})
 	}
 }
 

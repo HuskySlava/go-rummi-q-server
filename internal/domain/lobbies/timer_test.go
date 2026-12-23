@@ -563,10 +563,10 @@ func TestReconnectCancelsTheRemoval(t *testing.T) {
 func TestRefusedCodeLeavesNoTimer(t *testing.T) {
 	c := newClock()
 	m := newManager(c, zeroReader{}, ThinkTime{}) // every code is the same
-	if _, err := m.Create("p_0", 0); err != nil {
+	if _, err := m.Create("p_0", 0, true); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Create("p_0", 0)
+	_, err := m.Create("p_0", 0, true)
 	checkRefused(t, err, CodeInternal, "")
 	if got := c.Pending(); got != 1 {
 		t.Errorf("%d timers for one lobby", got)

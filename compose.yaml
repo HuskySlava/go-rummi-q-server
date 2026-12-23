@@ -2,7 +2,7 @@
 # in production.
 services:
   redis:
-    image: redis:7.4.7-alpine
+    image: redis:8.12.2-alpine
     # When the memory is full, the players who were away the longest go first. The
     # leaderboard never expires, so this policy keeps it, and writes go on working.
     command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]

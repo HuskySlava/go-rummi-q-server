@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +19,27 @@ import (
 // fakeEnv returns a getenv that knows only the variables in env.
 func fakeEnv(env map[string]string) func(string) string {
 	return func(key string) string { return env[key] }
+}
+
+// TestSecureRandom looks at the imports, because the lobby codes and the shuffles
+// don't show where they come from.
+func TestSecureRandom(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secure := false
+	for _, spec := range file.Imports {
+		switch path, _ := strconv.Unquote(spec.Path.Value); path {
+		case "crypto/rand":
+			secure = true
+		case "math/rand", "math/rand/v2":
+			t.Errorf("main.go imports %s", path)
+		}
+	}
+	if !secure {
+		t.Error("main.go doesn't import crypto/rand")
+	}
 }
 
 func TestRunVersion(t *testing.T) {

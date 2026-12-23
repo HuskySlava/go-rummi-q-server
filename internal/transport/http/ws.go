@@ -36,20 +36,24 @@ type wsHandler struct {
 	clock       clock.Clock
 	upgrader    websocket.Upgrader
 	idleTimeout time.Duration
+	trustProxy  bool
+	warnings    *warner
 }
 
-func newWSHandler(deps Deps, allowed origins) *wsHandler {
+func newWSHandler(deps Deps, allowed origins, warnings *warner) *wsHandler {
 	h := &wsHandler{
-		players: deps.Players,
-		lobbies: deps.Lobbies,
-		hub:     newHub(deps.Clock),
-		sockets: newSockets(),
-		logger:  deps.Logger,
-		now:     deps.Now,
-		clock:   deps.Clock,
+		players:    deps.Players,
+		lobbies:    deps.Lobbies,
+		hub:        newHub(deps.Clock, deps.Logger),
+		sockets:    newSockets(),
+		logger:     deps.Logger,
+		now:        deps.Now,
+		clock:      deps.Clock,
+		trustProxy: deps.TrustProxy,
+		warnings:   warnings,
 		upgrader: websocket.Upgrader{
 			HandshakeTimeout: writeTimeout, // it only limits writing the answer
-			CheckOrigin:      allowed.allowSocket,
+			CheckOrigin:      func(r *http.Request) bool { return allowed.allowSocket(r, deps.TrustProxy) },
 			Error:            upgradeError(deps.Logger),
 		},
 		idleTimeout: deps.IdleTimeout,
@@ -67,9 +71,15 @@ func (h *wsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "There is no lobby with this code.")
 		return
 	}
-	slot, ok := h.sockets.register()
-	if !ok {
-		writeInternal(w, h.logger, "open a WebSocket", errShuttingDown)
+	slot, err := h.sockets.register(clientKey(r, h.trustProxy))
+	if errors.Is(err, errTooManySockets) {
+		h.warnings.refused("open WebSockets")
+		// Without Retry-After: nobody knows when a socket will end.
+		writeError(w, http.StatusTooManyRequests, codeRateLimited, "Too many open connections. Try again later.")
+		return
+	}
+	if err != nil {
+		writeInternal(w, h.logger, "open a WebSocket", err)
 		return
 	}
 	defer h.sockets.unregister(slot)
@@ -84,10 +94,17 @@ func (h *wsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer c.wait()
 	defer c.recoverReader()
 	h.sockets.attach(slot, c)
-	h.limitPings(c)
+	h.limitControlFrames(c)
 
 	player, ok := h.hello(r.Context(), c)
 	if !ok {
+		return
+	}
+	if !h.sockets.claim(slot, player.ID) {
+		c.finish(encodeErrorBody(errorBody{
+			Code:    codeRateLimited,
+			Message: "Too many open connections. Try again later.",
+		}), websocket.ClosePolicyViolation)
 		return
 	}
 	room, seat, err := h.hub.join(lobby, lobbies.Player{ID: player.ID, Name: player.Name}, c)
@@ -223,9 +240,11 @@ func (h *wsHandler) countMessage(c *wsConn) error {
 	return errTooManyMessages
 }
 
-// limitPings makes the pings of the WebSocket protocol count as messages: the
-// server answers each of them, too. The goroutine that reads handles them.
-func (h *wsHandler) limitPings(c *wsConn) {
+// limitControlFrames makes the pings and pongs of the WebSocket protocol count as
+// messages: the server answers each ping, and it never asks for a pong. The
+// goroutine that reads handles them.
+func (h *wsHandler) limitControlFrames(c *wsConn) {
+	c.socket.SetPongHandler(func(string) error { return h.countMessage(c) })
 	answer := c.socket.PingHandler()
 	c.socket.SetPingHandler(func(data string) error {
 		if err := h.countMessage(c); err != nil {

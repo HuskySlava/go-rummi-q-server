@@ -183,7 +183,7 @@ All errors have the shape `{"error":{"code":"...","message":"..."}}`. On a WebSo
 |---|---|
 | 400 `bad_request` | The `Content-Type` is not `application/json` |
 | | The body is over 4 KB, not UTF-8, or not JSON with the right types. An empty body is no JSON: send `{}` |
-| | The name is empty, over 20 characters, or has control characters |
+| | The name is empty, over 20 characters, has control characters, characters that reorder text or line separators, or has nothing that can be seen |
 | | `turn_seconds` is not 0, 30, 60 or 120 |
 | | `hints` or `tile_counts` is not `true` or `false` |
 | | `/ws` was called without a WebSocket upgrade |
@@ -193,6 +193,7 @@ All errors have the shape `{"error":{"code":"...","message":"..."}}`. On a WebSo
 | | There is nothing at this path, or not for this method. There is no 405 |
 | 429 `rate_limited` | Too many requests from this address. `Retry-After` says how many seconds to wait |
 | | Too many open lobbies, 5 by this player or 5,000 in total. Without `Retry-After`: the server can't know when one ends |
+| | `/ws`, and 50 sockets from this address are open already. Without `Retry-After` too |
 | 500 `internal` | The server failed, for example because it can't reach Redis. The cause is in its log |
 
 The protocol gives `lobby_full` and `game_in_progress` the status 409. No HTTP request can cause them at the moment. They only come over the WebSocket.
@@ -219,7 +220,8 @@ A refused message changes nothing, and the socket stays open unless the table sa
 | | `remove_bot` for a seat without a bot |
 | | `rematch` before the first game |
 | `not_found` | The lobby was removed in this moment. After a `hello`, the socket is closed |
-| `rate_limited`, then closed | More than 20 messages per second |
+| `rate_limited`, then closed | More than 20 messages per second. Ping and pong frames count too |
+| | `hello` by a player who has 5 sockets open already, in all lobbies together |
 | `internal` | The server failed. If that was during `hello`, the socket is closed |
 
 ### `invalid_play`

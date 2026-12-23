@@ -50,9 +50,14 @@ func TestRateLimits(t *testing.T) {
 			otherLimit: route{"GET", "/api/lobbies/AAAAAA"},
 		},
 		{
+			name: "lobby codes", route: route{"GET", "/api/lobbies/AAAAAA"}, limit: 60, refill: time.Second, retryAfter: "1",
+			sameLimit:  []route{{"GET", "/api/lobbies/BBBBBB"}, {"GET", "/api/lobbies/bbbbbb?a=b"}, {"HEAD", "/api/lobbies/AAAAAA"}},
+			otherLimit: health,
+		},
+		{
 			name: "everything else", route: health, limit: 300, refill: 200 * time.Millisecond, retryAfter: "1",
 			sameLimit: []route{
-				{"GET", "/api/players/me"}, {"GET", "/api/lobbies/AAAAAA"}, {"GET", "/api/leaderboard"},
+				{"GET", "/api/players/me"}, {"GET", "/api/leaderboard"},
 				{"OPTIONS", "/api/players"}, {"GET", "/nothing"},
 			},
 			otherLimit: route{"POST", "/api/players"},

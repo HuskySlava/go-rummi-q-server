@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -19,7 +20,8 @@ var errStale = errors.New("the connection has no seat")
 // Lock order: a room's lock, then the lobby's own. The hub's lock is never held
 // together with either.
 type hub struct {
-	clock clock.Clock
+	clock  clock.Clock
+	logger *slog.Logger
 
 	mu    sync.Mutex // guards rooms and every room.refs
 	rooms map[*lobbies.Lobby]*room
@@ -28,9 +30,10 @@ type hub struct {
 // room is the connected side of one lobby. Every change of the lobby must go
 // through it, or the clients don't hear of it.
 type room struct {
-	lobby *lobbies.Lobby
-	clock clock.Clock
-	refs  int // connections and calls that use the room
+	lobby  *lobbies.Lobby
+	clock  clock.Clock
+	logger *slog.Logger
+	refs   int // connections and calls that use the room
 
 	// mu covers a whole step: the change and queueing the new states. So every
 	// client gets its states in order.
@@ -39,8 +42,8 @@ type room struct {
 	limits map[int]*arrangeLimit // by seat, so a new socket doesn't get around it
 }
 
-func newHub(c clock.Clock) *hub {
-	return &hub{clock: c, rooms: make(map[*lobbies.Lobby]*room)}
+func newHub(c clock.Clock, logger *slog.Logger) *hub {
+	return &hub{clock: c, logger: logger, rooms: make(map[*lobbies.Lobby]*room)}
 }
 
 // join gives the player a seat and connects it to c. After a success, the caller
@@ -104,6 +107,7 @@ func (h *hub) acquire(lobby *lobbies.Lobby) *room {
 		r = &room{
 			lobby:  lobby,
 			clock:  h.clock,
+			logger: h.logger,
 			conns:  make(map[int]*wsConn),
 			limits: make(map[int]*arrangeLimit),
 		}

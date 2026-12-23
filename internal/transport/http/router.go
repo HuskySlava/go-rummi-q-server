@@ -15,8 +15,12 @@ import (
 const (
 	routeCreatePlayer = "POST /api/players"
 	routeCreateLobby  = "POST /api/lobbies"
+	routeLobbyInfo    = "GET /api/lobbies/{code}"
 	routeWebSocket    = "GET /api/lobbies/{code}/ws"
 )
+
+// routeHealth has no limit of its own, but it is called without the proxy.
+const routeHealth = "GET /api/health"
 
 // Deps are the services and settings that the handlers need.
 type Deps struct {
@@ -56,15 +60,16 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.handler
 func NewRouter(deps Deps) *Router {
 	mux := http.NewServeMux()
 	allowed := newOrigins(deps.AllowedOrigins)
-	ws := newWSHandler(deps, allowed)
+	warnings := newWarner(deps.Logger, deps.Now)
+	ws := newWSHandler(deps, allowed, warnings)
 	deps.Lobbies.SetNotify(ws.hub.changed)
 	deps.Lobbies.SetNotifyArranging(ws.hub.arranged)
 
-	mux.HandleFunc("GET /api/health", health)
+	mux.HandleFunc(routeHealth, health)
 	mux.HandleFunc(routeCreatePlayer, createPlayer(deps.Players, deps.Logger))
 	mux.HandleFunc("GET /api/players/me", auth(deps.Players, deps.Logger, currentPlayer(deps.Logger)))
 	mux.HandleFunc(routeCreateLobby, auth(deps.Players, deps.Logger, createLobby(deps.Lobbies, deps.Logger)))
-	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(deps.Lobbies))
+	mux.HandleFunc(routeLobbyInfo, lobbyInfo(deps.Lobbies))
 	mux.Handle(routeWebSocket, ws)
 	mux.HandleFunc("GET /api/leaderboard", leaderboard(deps.Leaderboard, deps.Logger))
 	mux.HandleFunc("OPTIONS /api/", preflight)
@@ -76,7 +81,7 @@ func NewRouter(deps Deps) *Router {
 
 	// From the inside out. A refused request is logged too, and its answer has all
 	// headers, or a browser could not read why it was refused.
-	handler := limitRate(mux, deps.Now, deps.TrustProxy)
+	handler := limitRate(mux, deps.Now, deps.TrustProxy, warnings)
 	handler = cors(allowed, handler)
 	handler = securityHeaders(deps.TrustProxy, handler)
 	handler = recoverPanics(deps.Logger, handler)

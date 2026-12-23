@@ -98,7 +98,7 @@ func TestLeaderboardFails(t *testing.T) {
 	if strings.Contains(w.Body.String(), "secret-host") {
 		t.Errorf("the response exposes the cause: %s", w.Body)
 	}
-	if got := w.Header().Get("Cache-Control"); got != "" {
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("an error may be cached: %q", got)
 	}
 }

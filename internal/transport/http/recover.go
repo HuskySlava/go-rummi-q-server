@@ -20,7 +20,7 @@ func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v) // not a bug: net/http closes the connection
 			}
-			logger.Error("Panic in a handler", "method", r.Method, "path", loggedPath(r),
+			logger.Error("Panic in a handler", "method", loggedMethod(r), "path", loggedPath(r),
 				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 			switch {
 			case rec.hijacked: // there is no response any more

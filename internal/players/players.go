@@ -113,10 +113,22 @@ func cleanName(name string) (string, error) {
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLength {
 		return "", ErrInvalidName
 	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
+	if strings.ContainsFunc(name, isForbidden) || !strings.ContainsFunc(name, isVisible) {
 		return "", ErrInvalidName
 	}
 	return name, nil
+}
+
+// isForbidden reports whether the character could break or reorder the text around
+// the name. The joiners of emoji and of some scripts are fine.
+func isForbidden(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control, unicode.Zl, unicode.Zp)
+}
+
+// isVisible is false for spaces, and for marks and joiners that need another
+// character to be seen.
+func isVisible(r rune) bool {
+	return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
 }
 
 func (s *Service) newID() (string, error) {

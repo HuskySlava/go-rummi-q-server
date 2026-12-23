@@ -28,7 +28,7 @@ Only tests use these:
 | `internal/protocoltest` | Compares JSON with the examples in the protocol |
 | `internal/store/storetest` | The test suite that every store must pass |
 | `internal/docs` | Tests of the documents and doc comments |
-| `internal/ci` | Tests of the GitHub workflow files |
+| `internal/ci` | Tests of the GitHub workflow files, the Dockerfile and the compose file |
 
 The imports point one way: `transport` uses `lobbies`, `lobbies` uses `game` and `bot`, `bot` uses `game`, and `game` uses none of the others.
 
@@ -99,6 +99,10 @@ A bot decides on its play once, and `bot.Steps` splits it into one table per mel
 **One timer per lobby.** Every change goes through `Lobby.changed`, which raises the version and starts the timer again for whatever is due next. A timer that fires for an older version does nothing. That decides who wins when a move and the timeout come at the same time.
 
 **Slow clients don't hold up others.** Sending only puts a message in the socket's queue. A client whose queue of 16 messages is full is disconnected.
+
+**Every way in has a limit.** `limitRate` counts requests per address and route, `sockets` counts open WebSockets per address and per player, and each `wsConn` counts its messages. All of them take the address from `clientIP`, which is the only place that reads `X-Forwarded-For`. The `warner` logs what is wrong with an address and which limit refuses, at most once a minute each.
+
+**A panic stays where it happens.** Requests, sockets and timers each recover their own. Code that runs on a goroutine of its own needs a recover too, or a panic there ends the server.
 
 **A rack has one way out.** Only `Lobby.View` puts a rack in a message, and only that of the seat it is for. The one exception is on purpose: `Lobby.Arranging` has the rack tiles that the player on turn has put on the table for now, and no others. Errors never name a tile, and logs never have tiles or tokens.
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +49,37 @@ func (b *lockedBuffer) lines(t *testing.T, message string) []map[string]any {
 		}
 	}
 	return found
+}
+
+func TestLoggedRequestIsShort(t *testing.T) {
+	secret := strings.Repeat("ab", 16)
+	token := "tok_" + secret
+	long := strings.Repeat("a", 1000)
+	for _, tt := range []struct{ name, method, path, wantMethod, wantPath string }{
+		{"short", "GET", "/api/x", "GET", "/api/x"},
+		{"long path", "GET", "/" + long, "GET", "/" + long[:199]},
+		{"inside a character", "GET", "/" + strings.Repeat("é", 500), "GET", "/" + strings.Repeat("é", 99)},
+		{"token at the cut", "GET", "/" + long[:190] + token, "GET", "/" + long[:190] + "tok_REDAC"},
+		{"token after the cut", "GET", "/" + long + token, "GET", "/" + long[:199]},
+		{"token with much after it", "GET", "/" + token + long + "/x", "GET", "/tok_REDACTED/x"},
+		{"long method", long, "/", long[:200], "/"},
+		{"token as the method", token, "/", "tok_REDACTED", "/"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logger, logs := newTestLogger()
+			h := newTestRouter(func(d *Deps) { d.Logger = logger })
+			r := httptest.NewRequest("GET", "/", nil)
+			r.Method, r.URL.Path = tt.method, tt.path
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			lines := logs.lines(t, "request")
+			if len(lines) != 1 || lines[0]["method"] != tt.wantMethod || lines[0]["path"] != tt.wantPath {
+				t.Errorf("logged %v, want method %q and path %q", lines, tt.wantMethod, tt.wantPath)
+			}
+			if strings.Contains(logs.String(), secret[:4]) {
+				t.Error("the log has a part of the token")
+			}
+		})
+	}
 }
 
 // TestLogsOfAFullCycle plays a whole game through the API and checks what the log

@@ -87,7 +87,7 @@ func TestIdentityGuessCodes(t *testing.T) {
 	var first securityResponse
 	var address string
 	for i := range 1000 {
-		if i%250 == 0 { // the limit is 300 per minute
+		if i%50 == 0 { // the limit is 60 per minute
 			address = l.address()
 		}
 		resp := l.request(address, "GET", "/api/lobbies/"+guess(), "", "")

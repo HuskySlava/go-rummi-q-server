@@ -1,6 +1,8 @@
 package transport
 
 import (
+	"fmt"
+	"runtime/debug"
 	"time"
 
 	"go-rummi-q-server/internal/clock"
@@ -77,10 +79,20 @@ func (r *room) arranged(seat int) {
 
 // sendHeldBack runs when the limit has room again. By then the turn may be over.
 func (r *room) sendHeldBack(seat int, limit *arrangeLimit) {
+	defer r.recoverTimer() // the first defer, so that it runs after the unlock
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	limit.timer = nil
 	r.sendLimited(seat, limit)
+}
+
+// recoverTimer logs a panic on the goroutine of a timer, which would end the whole
+// server. It must be deferred directly.
+func (r *room) recoverTimer() {
+	if v := recover(); v != nil {
+		r.logger.Error("Panic in the timer of a lobby",
+			"lobby", r.lobby.Code(), "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+	}
 }
 
 // sendLimited is sendArranging for a human. It needs mu to be held.

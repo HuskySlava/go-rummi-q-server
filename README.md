@@ -11,7 +11,7 @@ With Docker (BuildKit and Compose v2), from the repo root. This starts the serve
 docker compose up --build
 ```
 
-With plain Go, 1.25.4 or later. Redis is not needed, but without it players and the leaderboard are lost on restart:
+With plain Go, 1.25.14 or later. Redis is not needed, but without it players and the leaderboard are lost on restart:
 
 ```sh
 go run ./cmd
@@ -49,6 +49,7 @@ For players and client developers:
 For operators:
 - [Operations](docs/OPERATIONS.md): run it in production, read the logs, find out what is wrong.
 - [Security](docs/SECURITY.md): what the server protects against, what it doesn't, and how to report a problem.
+- [Audit](docs/AUDIT.md): what was checked before going live, what was fixed and what is left open.
 
 For developers:
 - [Architecture](docs/ARCHITECTURE.md): the packages, the path of a move, and where to add things.
@@ -98,7 +99,9 @@ Over a limit, the server answers `429` with the code `rate_limited`. The rate li
 | `POST /api/players` | 10 per minute |
 | `POST /api/lobbies` | 20 per minute |
 | Opening a WebSocket | 30 per minute |
+| `GET /api/lobbies/{code}` | 60 per minute |
 | All other requests together | 300 per minute |
+| Open WebSockets | 50 per address and 5 per player. Without `Retry-After` |
 | Messages on one WebSocket | 20 per second, then it is closed |
 | Tables passed on while a player arranges | 5 per second and player. No error: the extra ones are dropped, and the newest one is sent when there is room |
 | Open lobbies | 5 per player who created them, 5,000 in total |
@@ -121,4 +124,4 @@ To build the image for two platforms:
 docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=1.0.0 -t rummi-q .
 ```
 
-If the build says that the Go version is too old, get a newer base image with `docker build --pull -t rummi-q .`.
+The Go version is in `go.mod` and in the `Dockerfile`. Always change both: a test compares them.

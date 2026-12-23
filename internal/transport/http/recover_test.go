@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -128,12 +130,65 @@ func TestWriterPanicClosesTheSocket(t *testing.T) {
 	checkPanicLogged(t, logs, "Panic in a WebSocket")
 }
 
+// panickingClock panics in the next call of Now once it is armed. The timers of
+// the fake don't go through it.
+type panickingClock struct {
+	*clocktest.Fake
+	armed atomic.Bool
+}
+
+func (c *panickingClock) Now() time.Time {
+	if c.armed.Swap(false) {
+		panic(testPanic)
+	}
+	return c.Fake.Now()
+}
+
+func TestPanicInTheArrangingTimer(t *testing.T) {
+	logger, logs := newTestLogger()
+	limit := &panickingClock{Fake: clocktest.New(testStart)}
+	s := newWSServer(t, func(d *Deps) {
+		d.Logger = logger
+		d.Clock = limit
+	})
+	clients, states := s.start("Ada", "Linus")
+	turn := states[0].Game.TurnSeat
+	sender, other, rack := clients[turn], clients[1-turn], states[turn].You.Rack
+	arrange := func(n int) {
+		t.Helper()
+		sender.sendText(arrangeMessage(t, [][]string{rack[:n]}))
+		sender.wantQuiet()
+	}
+	for n := 1; n <= arrangesPerWindow+1; n++ {
+		arrange(n)
+	}
+	for n := 1; n <= arrangesPerWindow; n++ {
+		other.wantArranging(turn, [][]string{rack[:n]})
+	}
+
+	limit.armed.Store(true)
+	limit.Advance(arrangeWindow) // without the recover, this would panic here
+	checkPanicLogged(t, logs, "Panic in the timer of a lobby")
+	if line := logs.lines(t, "Panic in the timer of a lobby")[0]; line["lobby"] != s.lobby.Code() {
+		t.Errorf("the log names the lobby %v, want %s", line["lobby"], s.lobby.Code())
+	}
+
+	// The clock panicked after the table was sent. The lock must be free again.
+	other.wantArranging(turn, [][]string{rack[:arrangesPerWindow+1]})
+	limit.Advance(arrangeWindow)
+	arrange(1)
+	other.wantArranging(turn, [][]string{rack[:1]})
+	sender.sendText(jsonDraw)
+	readStates(clients)
+}
+
 func TestPanicDuringAJoinLeavesNothingBehind(t *testing.T) {
 	lobby, err := newTestLobbies().Create("p_1", 0, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub(clocktest.New(testStart))
+	logger, _ := newTestLogger()
+	h := newHub(clocktest.New(testStart), logger)
 	r := h.acquire(lobby)
 	r.conns[3] = nil // sending to it panics
 	func() {
@@ -142,7 +197,6 @@ func TestPanicDuringAJoinLeavesNothingBehind(t *testing.T) {
 				t.Error("no panic")
 			}
 		}()
-		logger, _ := newTestLogger()
 		_, _, _ = h.join(lobby, lobbies.Player{ID: "p_1", Name: "Ada"}, newWSConn(nil, sendBuffer, logger))
 	}()
 

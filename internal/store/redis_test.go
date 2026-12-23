@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"crypto/rand"
-	"os"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
@@ -13,22 +12,18 @@ import (
 )
 
 func TestRedis(t *testing.T) {
-	addr := os.Getenv("RQ_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("RQ_TEST_REDIS_ADDR is not set")
-	}
-
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.Ping(t.Context()).Err(); err != nil {
-		t.Fatalf("ping redis at %s: %v", addr, err)
-	}
-
+	client := realRedis(t)
 	storetest.Run(t, func(t *testing.T) store.Store {
-		prefix := "rqtest:" + rand.Text() + ":"
-		t.Cleanup(func() { deletePrefix(t, client, prefix) })
-		return store.NewRedisWithPrefix(client, prefix)
+		return store.NewRedisWithPrefix(client, newPrefix(t, client))
 	})
+}
+
+// newPrefix returns a prefix for the keys of one test, and deletes them at its end.
+func newPrefix(t *testing.T, client *redis.Client) string {
+	t.Helper()
+	prefix := "rqtest:" + rand.Text() + ":"
+	t.Cleanup(func() { deletePrefix(t, client, prefix) })
+	return prefix
 }
 
 // deletePrefix removes only the keys of one test: the server may hold other data.

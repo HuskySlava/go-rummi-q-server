@@ -1,6 +1,6 @@
 # Security
 
-What the Rummi Q server protects against, what it doesn't, and how to report a problem. The tests in `internal/transport/http/security*_test.go` attack a running server and prove the first part.
+What the Rummi Q server protects against, what it doesn't, and how to report a problem. The tests in `internal/transport/http/security*_test.go` attack a running server and prove most of the first part. [The audit](AUDIT.md) lists what was checked and which test backs it.
 
 ## What it protects against
 
@@ -29,7 +29,16 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 - A socket that doesn't say `hello` within 5 seconds is closed and never takes a seat.
 - When one player uses two sockets, only the newer one can act. A play counts once.
 - At most 5 arranged tables a second are passed on for each player, also over several sockets. The rest is dropped, so nobody can flood the others.
-- Requests, messages and open lobbies have limits: see [Limits](../README.md#limits).
+- Requests, messages, open sockets and open lobbies have limits: see [Limits](../README.md#limits). Looking up lobby codes has a limit of its own, so nobody finds a lobby by trying.
+- Slow clients can't hold a connection: reading a request, writing an answer and every WebSocket message have a time limit.
+- An abandoned lobby is removed after 10 minutes. A player in Redis who isn't used is removed after 90 days, or earlier when Redis is full. The leaderboard stays.
+- A name has no control characters, no characters that reorder text (bidi controls) and no line separators, and at least one letter, number, punctuation mark or symbol.
+
+**Other web pages.** Only the pages in `RQ_ALLOWED_ORIGINS` can use the API from a browser. The WebSocket also accepts a page with the same scheme, host and port as the server. A program that is no browser can leave the origin out.
+
+**Failures.** A panic in a request, a socket or a lobby ends only that one. Errors to clients never have the cause. All answers forbid caching, except the leaderboard.
+
+**Addresses in the log.** The lines about requests and the warnings of the server have no address. Lines from Go's HTTP server can have the address of the connection. Behind the proxy that is the address of nginx, not of the player.
 
 ## What it doesn't protect against
 - **No accounts.** Whoever has the token is the player. A lost token can't be recovered, and a stolen one can't be revoked.
@@ -39,6 +48,7 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 - **Open lobbies.** Anyone with the code can take a free seat before the game starts.
 - **Players who work together.** They can tell each other their racks outside of the game.
 - **Large attacks.** The limits stop a single greedy client, not a flood from many addresses.
+- **Wrong proxies.** If the proxy sends a wrong address, players share limits. The server can only warn: see [Before going live](OPERATIONS.md#before-going-live).
 
 ## Report a problem
 Please don't open a public issue. On GitHub, open the **Security** tab of this repository and choose **Report a vulnerability**. Only the maintainers can read the report. Say what an attacker can do and how to repeat it, and leave out real tokens.

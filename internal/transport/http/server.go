@@ -8,13 +8,15 @@ import (
 	"time"
 )
 
-// newServer returns a server that slow or greedy clients can't tie up. It has no
-// WriteTimeout, which would cut the WebSockets: they set a deadline per write.
+// newServer returns a server that slow or greedy clients can't tie up. The
+// timeouts don't cut the WebSockets: net/http clears them when a connection is
+// hijacked, and from then on every read and write has a deadline of its own.
 func newServer(handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second, // from the end of the headers, so it includes reading the body
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),

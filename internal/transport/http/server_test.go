@@ -2,9 +2,11 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +22,8 @@ func TestServerLimits(t *testing.T) {
 	if srv.ReadHeaderTimeout != 5*time.Second || srv.ReadTimeout != 15*time.Second || srv.IdleTimeout != 60*time.Second {
 		t.Errorf("timeouts: header %v, read %v, idle %v", srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout)
 	}
-	if srv.WriteTimeout != 0 {
-		t.Errorf("write timeout = %v, which cuts WebSockets", srv.WriteTimeout)
+	if srv.WriteTimeout != 30*time.Second {
+		t.Errorf("write timeout = %v, want 30s", srv.WriteTimeout)
 	}
 	if srv.MaxHeaderBytes != 16384 {
 		t.Errorf("max header bytes = %d, want 16384", srv.MaxHeaderBytes)
@@ -29,6 +31,29 @@ func TestServerLimits(t *testing.T) {
 	if srv.ErrorLog == nil {
 		t.Error("the server logs to the default logger")
 	}
+}
+
+// TestWriteTimeoutSparesSockets has a write timeout that is over at once. It ends
+// every HTTP answer, but no WebSocket.
+func TestWriteTimeoutSparesSockets(t *testing.T) {
+	manager, clock := newTimedLobbies()
+	deps := testDeps(manager)
+	lobby, err := manager.Create("p_host", 60, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(nil)
+	server.Config = newServer(NewRouter(deps), deps.Logger)
+	server.Config.WriteTimeout = 1
+	server.Start()
+	t.Cleanup(server.Close)
+
+	if resp, err := http.Get(server.URL + "/api/health"); err == nil {
+		_ = resp.Body.Close()
+		t.Error("the write timeout does nothing")
+	}
+	s := &wsServer{t: t, url: server.URL, players: deps.Players, lobby: lobby, clock: clock}
+	s.join("Ada")[0].wantQuiet()
 }
 
 // serving is a running Serve with one lobby.
@@ -166,11 +191,14 @@ func TestNoSocketsAfterTheShutdownBegan(t *testing.T) {
 
 func TestShutdownDuringAnUpgrade(t *testing.T) {
 	sockets := newSockets()
-	slot, ok := sockets.register()
-	if !ok {
-		t.Fatal("not registered")
+	slot, err := sockets.register("192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
 	}
 	sockets.closeAll() // finds no connection yet
+	if _, err := sockets.register("192.0.2.1"); !errors.Is(err, errShuttingDown) {
+		t.Errorf("register = %v, want errShuttingDown", err)
+	}
 
 	socket, client := socketPair(t)
 	c := newWSConn(socket, sendBuffer, slog.New(slog.DiscardHandler))

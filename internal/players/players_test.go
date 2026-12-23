@@ -3,7 +3,9 @@ package players
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,6 +13,12 @@ import (
 
 	"go-rummi-q-server/internal/store"
 )
+
+func TestNewServiceUsesSecureRandom(t *testing.T) {
+	if NewService(store.NewMemory()).random != rand.Reader {
+		t.Error("ids and tokens don't come from crypto/rand")
+	}
+}
 
 func TestCreateName(t *testing.T) {
 	tests := []struct {
@@ -31,6 +39,22 @@ func TestCreateName(t *testing.T) {
 		{"newline inside", "A\nda", ""},
 		{"invalid UTF-8", "A\xffda", ""},
 		{"markup is kept", "<b>Ada</b>", "<b>Ada</b>"},
+		{"line separator", "A\u2028da", ""},
+		{"paragraph separator", "A\u2029da", ""},
+		{"only a zero-width space", "\u200b", ""},
+		{"only zero-width joiners", "\u200d\u200c\u2060", ""},
+		{"only a combining mark", "\u0301", ""},
+		{"emoji with a joiner", "\U0001F469\u200d\U0001F4BB", "\U0001F469\u200d\U0001F4BB"},
+		{"only punctuation", "!?", "!?"},
+		{"right-to-left letters", "\u05e2\u05d3\u05d4", "\u05e2\u05d3\u05d4"},
+	}
+	// Written as numbers: in the source they would reorder these lines.
+	for _, r := range []rune{
+		0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069,
+	} {
+		tests = append(tests, struct{ name, input, want string }{
+			fmt.Sprintf("bidi control %U", r), "Ada" + string(r) + "L", "",
+		})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

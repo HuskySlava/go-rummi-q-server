@@ -7,7 +7,12 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+	"unicode/utf8"
 )
+
+// maxLoggedBytes is how much of a path or a method the log gets. Refused requests
+// are logged too, so long ones could fill the disk.
+const maxLoggedBytes = 200
 
 // tokenInPath finds a token that a client has put in the path by mistake.
 var tokenInPath = regexp.MustCompile(`tok_[^/]*`)
@@ -24,7 +29,7 @@ func logRequests(logger *slog.Logger, now func() time.Time, next http.Handler) h
 				status = http.StatusOK // what net/http sends for an empty answer
 			}
 			logger.Info("request",
-				"method", r.Method,
+				"method", loggedMethod(r),
 				"path", loggedPath(r),
 				"status", status,
 				"duration_ms", float64(now().Sub(start))/float64(time.Millisecond))
@@ -33,8 +38,26 @@ func logRequests(logger *slog.Logger, now func() time.Time, next http.Handler) h
 	})
 }
 
+// loggedPath hides tokens before it cuts, or a part of one could stay.
 func loggedPath(r *http.Request) string {
-	return tokenInPath.ReplaceAllLiteralString(r.URL.Path, "tok_REDACTED")
+	return shorten(tokenInPath.ReplaceAllLiteralString(r.URL.Path, "tok_REDACTED"))
+}
+
+// loggedMethod is needed because net/http takes any word as a method.
+func loggedMethod(r *http.Request) string {
+	return shorten(tokenInPath.ReplaceAllLiteralString(r.Method, "tok_REDACTED"))
+}
+
+// shorten cuts the text to maxLoggedBytes, but not in the middle of a character.
+func shorten(text string) string {
+	if len(text) <= maxLoggedBytes {
+		return text
+	}
+	end := maxLoggedBytes
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
 }
 
 // responseRecorder remembers what happened to a response.

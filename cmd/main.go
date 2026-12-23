@@ -96,9 +96,10 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	realClock := clock.Real()
+	stepPause := time.Duration(cfg.BotConfig.StepPauseMS) * time.Millisecond
 	deps := transport.Deps{
 		Players:        players.NewService(st),
-		Lobbies:        lobbies.NewManager(realClock, rand.Reader, lobbies.DefaultThinkTime(), st, logger),
+		Lobbies:        lobbies.NewManager(realClock, rand.Reader, lobbies.DefaultThinkTime(), stepPause, st, logger),
 		Leaderboard:    st,
 		Logger:         logger,
 		Now:            realClock.Now,

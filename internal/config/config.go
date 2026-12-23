@@ -17,6 +17,9 @@ import (
 const (
 	defaultPort   = 3000
 	defaultOrigin = "http://localhost:4200" // the Angular development server
+
+	defaultStepPauseMS = 400
+	maxStepPauseMS     = 2500 // all steps of a turn together never take longer
 )
 
 // originPattern matches what browsers send: no path, and only ASCII hosts. It
@@ -42,9 +45,17 @@ type RedisConfig struct {
 	DB       int
 }
 
+// BotConfig holds the settings of the bots.
+type BotConfig struct {
+	// StepPauseMS is the pause after each meld that a bot places, in
+	// milliseconds. With 0 it plays all of them at once.
+	StepPauseMS int `yaml:"step_pause_ms"`
+}
+
 // Config holds all settings of the server.
 type Config struct {
 	HTTPConfig HTTPConfig `yaml:"http_config"`
+	BotConfig  BotConfig  `yaml:"bot_config"`
 	// Redis is set by the environment only, so no password ends up in the file.
 	Redis RedisConfig `yaml:"-"`
 }
@@ -52,10 +63,13 @@ type Config struct {
 // Load reads the file at path and applies the RQ_* variables from getenv over
 // it. A missing file is fine. An empty variable counts as unset.
 func Load(path string, getenv func(string) string) (*Config, error) {
-	cfg := &Config{HTTPConfig: HTTPConfig{
-		ListenPort:     defaultPort,
-		AllowedOrigins: []string{defaultOrigin},
-	}}
+	cfg := &Config{
+		HTTPConfig: HTTPConfig{
+			ListenPort:     defaultPort,
+			AllowedOrigins: []string{defaultOrigin},
+		},
+		BotConfig: BotConfig{StepPauseMS: defaultStepPauseMS},
+	}
 
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -84,6 +98,13 @@ func Load(path string, getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
+	if err := setInt(&cfg.BotConfig.StepPauseMS, getenv, "RQ_BOT_STEP_PAUSE_MS"); err != nil {
+		return nil, err
+	}
+
+	if p := cfg.BotConfig.StepPauseMS; p < 0 || p > maxStepPauseMS {
+		return nil, fmt.Errorf("step_pause_ms (RQ_BOT_STEP_PAUSE_MS) is %d, want 0 to %d", p, maxStepPauseMS)
+	}
 	if p := cfg.HTTPConfig.ListenPort; p < 1 || p > 65535 {
 		return nil, fmt.Errorf("listen_port (RQ_LISTEN_PORT) is %d, want 1 to 65535", p)
 	}

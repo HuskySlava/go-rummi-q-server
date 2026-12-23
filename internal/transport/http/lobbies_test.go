@@ -27,7 +27,7 @@ func newTimedLobbies() (*lobbies.Manager, *clocktest.Fake) {
 // newReportingLobbies returns a manager that reports to results.
 func newReportingLobbies(results lobbies.ResultStore, logger *slog.Logger) (*lobbies.Manager, *clocktest.Fake) {
 	c := clocktest.New(testStart)
-	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}, results, logger), c
+	return lobbies.NewManager(c, rand.NewChaCha8([32]byte{1}), lobbies.ThinkTime{}, 0, results, logger), c
 }
 
 func newTestLobbies() *lobbies.Manager {
@@ -151,7 +151,7 @@ func TestCreateLobbyUnauthorized(t *testing.T) {
 
 func TestCreateLobbyFails(t *testing.T) {
 	broken := iotest.ErrReader(errors.New("secret cause"))
-	manager := lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}, store.NewMemory(),
+	manager := lobbies.NewManager(clocktest.New(testStart), broken, lobbies.ThinkTime{}, 0, store.NewMemory(),
 		slog.New(slog.DiscardHandler))
 	h, token := newLobbyRouter(t, manager)
 	w := postLobby(h, token, `{}`)

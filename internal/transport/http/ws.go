@@ -42,7 +42,7 @@ func newWSHandler(deps Deps, allowed origins) *wsHandler {
 	h := &wsHandler{
 		players: deps.Players,
 		lobbies: deps.Lobbies,
-		hub:     newHub(),
+		hub:     newHub(deps.Clock),
 		sockets: newSockets(),
 		logger:  deps.Logger,
 		now:     deps.Now,
@@ -175,6 +175,8 @@ func handleMessage(r *room, seat int, c *wsConn, m clientMessage) error {
 		return nil
 	case typeLeave:
 		return r.leave(seat, c)
+	case typeArrange: // not through act: it is no change, so no state may follow
+		return r.arrange(seat, c, *m.Table)
 	case typeReady:
 		change = func() error { return r.lobby.SetReady(seat, *m.Ready) }
 	case typeAddBot:

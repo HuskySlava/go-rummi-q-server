@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock/clocktest"
 	"go-rummi-q-server/internal/domain/lobbies"
 	"go-rummi-q-server/internal/protocoltest"
 )
@@ -18,6 +19,7 @@ import (
 func TestDecodeProtocolExamples(t *testing.T) {
 	ready, seat := true, 2
 	table := [][]string{{"r07a", "r08a", "r09b"}, {"b11a", "k11a", "j1"}}
+	arranged := [][]string{{"r07a", "r08a", "r09b", "r10a"}, {"b11a", "k11a", "j1"}}
 	for name, want := range map[string]clientMessage{
 		"c_hello":      {Type: "hello", Token: "tok_4f9c1f0e2d7a4c6b8a3e5d1c9b7f2a60"},
 		"c_ready":      {Type: "ready", Ready: &ready},
@@ -26,6 +28,7 @@ func TestDecodeProtocolExamples(t *testing.T) {
 		"c_start":      {Type: "start"},
 		"c_play":       {Type: "play", Table: &table},
 		"c_draw":       {Type: "draw"},
+		"c_arrange":    {Type: "arrange", Table: &arranged},
 		"c_rematch":    {Type: "rematch"},
 		"c_leave":      {Type: "leave"},
 		"c_ping":       {Type: "ping"},
@@ -119,7 +122,7 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub()
+	h := newHub(clocktest.New(testStart))
 	player := lobbies.Player{ID: "p_1", Name: "Ada"}
 	join := func() (*room, int, *wsConn) {
 		t.Helper()
@@ -137,6 +140,9 @@ func TestStaleConnectionCannotAct(t *testing.T) {
 	version := lobby.View(seat).Version
 	if err := r.act(seat, old, func() error { t.Error("the change ran"); return nil }); !errors.Is(err, errStale) {
 		t.Errorf("act: error = %v, want errStale", err)
+	}
+	if err := r.arrange(seat, old, nil); !errors.Is(err, errStale) {
+		t.Errorf("arrange: error = %v, want errStale", err)
 	}
 	if err := r.leave(seat, old); !errors.Is(err, errStale) {
 		t.Errorf("leave: error = %v, want errStale", err)
@@ -171,6 +177,7 @@ func newTrackedServer(t *testing.T) (*wsServer, *wsHandler) {
 
 	handler := newWSHandler(deps, nil)
 	manager.SetNotify(handler.hub.changed)
+	manager.SetNotifyArranging(handler.hub.arranged)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/lobbies/{code}", lobbyInfo(manager))
 	mux.Handle("GET /api/lobbies/{code}/ws", handler)
@@ -247,7 +254,7 @@ func TestClosedLobbyClosesItsConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHub()
+	h := newHub(clocktest.New(testStart))
 	h.changed(lobby) // without a room there is nothing to do
 	if len(h.rooms) != 0 {
 		t.Errorf("%d rooms, want 0", len(h.rooms))

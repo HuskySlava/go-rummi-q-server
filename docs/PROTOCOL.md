@@ -75,7 +75,7 @@ The client's first message must be `hello`, within 5 seconds:
 - Else, if the lobby is `waiting` and has a free seat, they take the lowest free seat. The first player is the host.
 - Else the server sends an `error` (`lobby_full` or `game_in_progress`) and closes.
 
-After `hello`, and after every change, the server sends each connected player a `state` message with their own view. There are no partial updates.
+After `hello`, and after every change, the server sends each connected player a `state` message with their own view. There are no partial updates of the state. The only other message about a game is `arranging`, below.
 
 ### Client messages
 
@@ -109,6 +109,11 @@ After `hello`, and after every change, the server sends each connected player a 
 {"type": "draw"}
 ```
 
+<!-- example: c_arrange -->
+```json
+{"type": "arrange", "table": [["r07a", "r08a", "r09b", "r10a"], ["b11a", "k11a", "j1"]]}
+```
+
 <!-- example: c_rematch -->
 ```json
 {"type": "rematch"}
@@ -127,6 +132,7 @@ After `hello`, and after every change, the server sends each connected player a 
 - `ready`, `add_bot`, `remove_bot`, `start`: only while `waiting`. `add_bot`, `remove_bot` and `start` are for the host only (`not_host`).
 - `start` needs 2 to 4 seats and every human ready (`not_ready`). Bots are always ready.
 - `play` carries the whole table as the player wants it after their turn: a list of melds, each a list of tile ids in order. The server works out which tiles came from the rack. Rules: `docs/RULES.md`.
+- `arrange` shows the other players the table as the player has it right now, before the turn ends. Only the player on turn may send it (`not_your_turn`). `table` has the shape of the one in `play`, but its melds need not be valid, and a meld may have 1 tile. It must hold every tile of the table exactly once, and may also hold tiles of the sender's rack (`bad_request` otherwise). It changes nothing in the game: no version, no timer, no rack. The server passes on at most 5 a second for each player and drops the rest without an error.
 - `draw` takes a tile, or passes when the pool is empty.
 - `rematch`: only while `finished`, host only. Same seats, new game, status `playing`.
 - `leave` frees the seat while `waiting`. During a game the seat stays, and the server plays it like a timed-out player.
@@ -210,6 +216,11 @@ After `hello`, and after every change, the server sends each connected player a 
 {"type": "pong"}
 ```
 
+<!-- example: s_arranging -->
+```json
+{"type": "arranging", "seat": 1, "table": [["r07a", "r08a", "r09b", "r10a"], ["b11a", "k11a", "j1"]]}
+```
+
 Notes on `state`:
 - `version` goes up by at least one with every change of the lobby. A client ignores a `state` with a lower version than the one it has.
 - `you.rack` is the only place a rack is sent, and only to its owner. `seats[].tiles` is the count.
@@ -218,6 +229,8 @@ Notes on `state`:
 - `last` is the previous move, for animation: `action` is `play`, `draw`, `pass` or `timeout`. `tiles` are the tiles the player put on the table (empty unless `play`). It is `null` before the first move.
 - `result` is `null` until `finished`. `reason` is `rack_empty` or `pool_empty`.
 - After an `error` the server sends no `state` unless something changed. A refused `play` changes nothing.
+
+Notes on `arranging`: it goes to every connected player but the one who is arranging, each time that player sends a valid `arrange`, and while a bot places its tiles. It is no `state` and has no version. A client shows this table instead of `game.table` until the next `state` comes; every `state` ends it. A player who connects in the middle of a turn gets the last `arranging` of that turn right after their `state`.
 
 ### Connection
 - The server closes a socket that sends nothing for 60 seconds. The client sends `ping` every 20 seconds and gets `pong`.

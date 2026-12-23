@@ -65,7 +65,7 @@ func newSecurityEnv(t *testing.T, seed uint64) *securityEnv {
 	logger, logs := newTestLogger()
 	c := clocktest.New(testStart)
 	st := store.NewMemory()
-	manager := lobbies.NewManager(c, securityRandom(seed), lobbies.ThinkTime{}, st, logger)
+	manager := lobbies.NewManager(c, securityRandom(seed), lobbies.ThinkTime{}, 0, st, logger)
 	router := NewRouter(Deps{
 		Players:     players.NewService(st),
 		Lobbies:     manager,
@@ -463,6 +463,11 @@ func (e *securityEnv) waitForSockets(want int) {
 func playMessage(t *testing.T, table [][]string) string {
 	t.Helper()
 	return string(mustMarshal(t, map[string]any{"type": "play", "table": table}))
+}
+
+func arrangeMessage(t *testing.T, table [][]string) string {
+	t.Helper()
+	return string(mustMarshal(t, map[string]any{"type": "arrange", "table": table}))
 }
 
 func validMeld(ids []string) bool {

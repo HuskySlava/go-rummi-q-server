@@ -38,6 +38,7 @@ func abusiveMessages(t *testing.T) []abusiveMessage {
 		return ping + strings.Repeat(" ", size-len(ping))
 	}
 	play := func(table string) string { return `{"type": "play", "table": ` + table + `}` }
+	arrange := func(table string) string { return `{"type": "arrange", "table": ` + table + `}` }
 	list := func(item string, n int) string {
 		return "[" + strings.TrimSuffix(strings.Repeat(item+",", n), ",") + "]"
 	}
@@ -72,6 +73,13 @@ func abusiveMessages(t *testing.T) []abusiveMessage {
 			waiting: noTurn, playing: invalid("tiles_not_owned")},
 		{name: "tile id of 10,000 characters", data: play(`[["` + strings.Repeat("r", 10_000) + `"]]`),
 			waiting: noTurn, playing: invalid("tiles_not_owned")},
+
+		{name: "arrange 10,000 melds", data: arrange(list(`["r01a"]`, 10_000)), waiting: closed, playing: closed},
+		{name: "arrange 5,000 empty melds", data: arrange(list(`[]`, 5000)), waiting: noTurn, playing: bad},
+		{name: "arrange a meld of 2,300 tiles", data: arrange("[" + list(`"r01a"`, 2300) + "]"), waiting: noTurn, playing: bad},
+		{name: "arrange all tiles", data: arrangeMessage(t, [][]string{allTiles}), waiting: noTurn, playing: bad},
+		{name: "arrange null", data: arrange(`null`), waiting: bad, playing: bad},
+		{name: "arrange null as meld", data: arrange(`[null]`), waiting: noTurn, playing: bad},
 
 		{name: "number as type", data: `{"type": 5}`, waiting: bad, playing: bad},
 		{name: "number as token", data: `{"type": "hello", "token": 5}`, waiting: bad, playing: bad},
@@ -190,6 +198,27 @@ func TestAbuseMessages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAbuseTooManyArranges(t *testing.T) {
+	t.Parallel()
+	l := newSecurityGame(t, anySeed)
+	l.clock.Advance(time.Second) // for the message limit
+	turn, before := l.turn(), l.views()
+	rack := l.states[turn].You.Rack
+	for n := 1; n <= 12; n++ {
+		l.clients[turn].sendText(arrangeMessage(t, [][]string{rack[:n]}))
+	}
+	l.clients[turn].wantQuiet() // no error, and the socket is open
+	other := l.clients[1-turn]
+	for n := 1; n <= 5; n++ {
+		other.wantArranging(turn, [][]string{rack[:n]})
+	}
+	l.checkUnchanged(before)
+	l.clock.Advance(time.Second)
+	other.wantArranging(turn, [][]string{rack[:12]})
+	l.checkUnchanged(before)
+	l.checkDraw()
 }
 
 // TestAbuseMissingSeat has a bot in seat 0, which is what a missing number would

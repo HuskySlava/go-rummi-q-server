@@ -93,7 +93,7 @@ No test sleeps. Code that waits takes a `clock.Clock`, and tests give it the one
 
 ```go
 c := clocktest.New(start)
-m := NewManager(c, random, ThinkTime{}, results, logger)
+m := NewManager(c, random, ThinkTime{}, 0, results, logger)
 // ... start a game with a turn time of 60 seconds ...
 c.Advance(60 * time.Second) // the turn times out in here
 ```
@@ -104,6 +104,6 @@ c.Advance(60 * time.Second) // the turn times out in here
 
 In `internal/domain/lobbies/timer_test.go`, `newTimed` and `startTimed` return a lobby with its clock, and helpers such as `advance` and `wantTimeout`.
 
-Chance is fixed too: tests pass a seeded random source, so the same seed gives the same racks. `ThinkTime{}` makes the bots move without waiting.
+Chance is fixed too: tests pass a seeded random source, so the same seed gives the same racks. `ThinkTime{}` makes the bots move without waiting, and the `0` after it makes them play without steps.
 
 The deadlines of sockets are the exception: they use the real time. `TestWSIdle` therefore sets an `IdleTimeout` of 50 milliseconds, and the timeouts in the helpers only end a test that would hang.

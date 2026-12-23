@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Game**
+- The others can watch a move while it is made. The player on turn sends the table with `arrange`, and the server passes it on as `arranging`, at most 5 times a second. It changes nothing in the game.
+- Bots place their melds one at a time. `RQ_BOT_STEP_PAUSE_MS` sets the pause in between: 400 by default, and 0 switches the steps off.
+
 **Lobbies**
 - The player who creates a lobby can switch hints off for everyone in it, with `hints` in `POST /api/lobbies`. The default is on. Every `state` message has the choice in `lobby.hints`.
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go-rummi-q-server/internal/domain/bot"
+	"go-rummi-q-server/internal/domain/game"
 )
 
 const (
@@ -17,6 +18,8 @@ const (
 	seatRelease = 30 * time.Second
 	// idleLimit is how long a lobby stays without a connected human.
 	idleLimit = 10 * time.Minute
+	// maxBotSteps is the most time that a bot takes to place its tiles.
+	maxBotSteps = 2500 * time.Millisecond
 )
 
 type eventKind int
@@ -26,14 +29,31 @@ const (
 	eventRemove            // close the lobby
 	eventRelease           // free a seat
 	eventTurn              // end the current turn
-	eventBot               // let the bot whose turn it is move
+	eventBot               // let the bot whose turn it is move, or make its next step
 )
 
 // event is something that happens unless the lobby changes first.
 type event struct {
 	kind eventKind
 	at   time.Time
-	seat int // only for eventRelease
+	seat int // only for eventRelease and eventBot
+}
+
+// outcome is what an event has done.
+type outcome int
+
+const (
+	outcomeNothing  outcome = iota
+	outcomeChanged          // there is a new state
+	outcomeArranged         // a bot made a step, and the state is the same
+)
+
+// botPlan is a play that a bot has decided on and shows step by step.
+type botPlan struct {
+	action bot.Action
+	steps  [][]game.Meld // the tables still to show
+	pause  time.Duration // after each step
+	at     time.Time     // of the next step, or of the play if there is none left
 }
 
 // ## helpers ##
@@ -92,8 +112,12 @@ func (l *Lobby) nextEvent() event {
 			}
 		}
 	case StatusPlaying:
-		if l.seats[l.game.TurnSeat()].bot {
-			consider(event{kind: eventBot, at: l.turnStartedAt.Add(l.botThink)})
+		if turn := l.game.TurnSeat(); l.seats[turn].bot {
+			at := l.turnStartedAt.Add(l.botThink)
+			if l.plan != nil {
+				at = l.plan.at
+			}
+			consider(event{kind: eventBot, at: at, seat: turn})
 		} else if at, ok := l.turnTimeout(); ok {
 			consider(event{kind: eventTurn, at: at})
 		}
@@ -133,13 +157,18 @@ func (l *Lobby) deadline() (time.Time, bool) {
 // onTimer runs when the timer for e fires. The version is that of the lobby when
 // the timer was started.
 func (l *Lobby) onTimer(version int, e event) {
-	var applied bool
-	if !l.survives(func() { applied = l.apply(version, e) }) {
+	var did outcome
+	if !l.survives(func() { did = l.apply(version, e) }) {
 		// The lobby has no timer now, so nothing would ever go on or remove it.
 		l.close()
-		applied, e.kind = true, eventRemove
+		did, e.kind = outcomeChanged, eventRemove
 	}
-	if !applied {
+	switch did {
+	case outcomeNothing:
+		return
+	case outcomeArranged:
+		// Without mu, because the listener takes its own lock before ours.
+		l.survives(func() { l.onArranged(l, e.seat) })
 		return
 	}
 	l.survives(func() {
@@ -165,13 +194,13 @@ func (l *Lobby) survives(f func()) (ok bool) {
 	return true
 }
 
-// apply makes the event happen. It reports false if the lobby has changed since
-// the timer was started: then the event is no longer true.
-func (l *Lobby) apply(version int, e event) bool {
+// apply makes the event happen. It does nothing if the lobby has changed since the
+// timer was started: then the event is no longer true.
+func (l *Lobby) apply(version int, e event) outcome {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || l.version != version {
-		return false
+		return outcomeNothing
 	}
 	switch e.kind {
 	case eventRemove:
@@ -188,22 +217,61 @@ func (l *Lobby) apply(version int, e event) bool {
 		l.game.Timeout()
 		l.moved()
 	case eventBot:
-		l.moveBot()
+		return l.runBot()
 	}
-	return true
+	return outcomeChanged
 }
 
-// moveBot makes the move of the bot whose turn it is, through the same checks as
-// a human's. The turn always ends, or the timer would fire again at once.
-func (l *Lobby) moveBot() {
+// runBot lets the bot whose turn it is decide on its move, once per turn. Then it
+// makes the move, or the next step towards it.
+func (l *Lobby) runBot() outcome {
 	seat := l.game.TurnSeat()
-	action := l.move(l.botView(seat), l.botRandom)
-	if !action.IsDraw() {
-		table := make([][]string, len(action.Table))
-		for i, m := range action.Table {
-			table[i] = tileIDs(m)
+	if l.plan == nil {
+		view := l.botView(seat)
+		l.plan = l.planBot(view.Table, l.move(view, l.botRandom))
+	}
+	plan := l.plan
+	if len(plan.steps) > 0 {
+		err := l.arrange(seat, meldIDs(plan.steps[0]))
+		if err == nil {
+			plan.steps = plan.steps[1:]
+			// From the planned time, so that late timers don't add up.
+			plan.at = plan.at.Add(plan.pause)
+			l.rearm() // the version is the same, so nothing else does it
+			return outcomeArranged
 		}
-		err := l.play(seat, table)
+		l.logRefusedBot("arrange", err)
+	}
+	l.moveBot(seat, plan.action)
+	return outcomeChanged
+}
+
+// planBot plans the steps that turn the table into the one of the action. There
+// are none for a draw, without a pause, or without time for them.
+func (l *Lobby) planBot(table []game.Meld, action bot.Action) *botPlan {
+	plan := &botPlan{action: action, at: l.clock.Now()}
+	if action.IsDraw() || l.stepPause <= 0 {
+		return plan
+	}
+	steps := bot.Steps(table, action.Table)
+	if len(steps) == 0 {
+		return plan
+	}
+	budget := maxBotSteps
+	if deadline, ok := l.deadline(); ok {
+		budget = min(budget, deadline.Sub(plan.at))
+	}
+	if pause := min(l.stepPause, budget/time.Duration(len(steps))); pause > 0 {
+		plan.steps, plan.pause = steps, pause
+	}
+	return plan
+}
+
+// moveBot makes the move of a bot through the same checks as a human's. The turn
+// always ends, or the timer would fire again at once.
+func (l *Lobby) moveBot(seat int, action bot.Action) {
+	if !action.IsDraw() {
+		err := l.play(seat, meldIDs(action.Table))
 		if err == nil {
 			return
 		}

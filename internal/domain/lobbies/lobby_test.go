@@ -31,9 +31,10 @@ func newThinkingManager(think ThinkTime) (*Manager, *clocktest.Fake) {
 	return newManager(c, rand.NewChaCha8([32]byte{1}), think), c
 }
 
-// newManager returns a manager with a store of its own that logs nothing.
+// newManager returns a manager with a store of its own that logs nothing. Its bots
+// play without steps.
 func newManager(c clock.Clock, random io.Reader, think ThinkTime) *Manager {
-	return NewManager(c, random, think, store.NewMemory(), slog.New(slog.DiscardHandler))
+	return NewManager(c, random, think, 0, store.NewMemory(), slog.New(slog.DiscardHandler))
 }
 
 // captureLogs returns what the lobby logs from now on.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"go-rummi-q-server/internal/clock"
 	"go-rummi-q-server/internal/domain/lobbies"
 )
 
@@ -18,6 +19,8 @@ var errStale = errors.New("the connection has no seat")
 // Lock order: a room's lock, then the lobby's own. The hub's lock is never held
 // together with either.
 type hub struct {
+	clock clock.Clock
+
 	mu    sync.Mutex // guards rooms and every room.refs
 	rooms map[*lobbies.Lobby]*room
 }
@@ -26,15 +29,19 @@ type hub struct {
 // through it, or the clients don't hear of it.
 type room struct {
 	lobby *lobbies.Lobby
+	clock clock.Clock
 	refs  int // connections and calls that use the room
 
 	// mu covers a whole step: the change and queueing the new states. So every
 	// client gets its states in order.
-	mu    sync.Mutex
-	conns map[int]*wsConn // by seat
+	mu     sync.Mutex
+	conns  map[int]*wsConn       // by seat
+	limits map[int]*arrangeLimit // by seat, so a new socket doesn't get around it
 }
 
-func newHub() *hub { return &hub{rooms: make(map[*lobbies.Lobby]*room)} }
+func newHub(c clock.Clock) *hub {
+	return &hub{clock: c, rooms: make(map[*lobbies.Lobby]*room)}
+}
 
 // join gives the player a seat and connects it to c. After a success, the caller
 // must call disconnect once when the connection ends.
@@ -69,6 +76,15 @@ func (h *hub) changed(lobby *lobbies.Lobby) {
 	}
 }
 
+// arranged tells the other clients about a step of the bot in the seat. The caller
+// must hold no lock.
+func (h *hub) arranged(lobby *lobbies.Lobby, seat int) {
+	if r, ok := h.find(lobby); ok {
+		defer h.release(r)
+		r.arranged(seat)
+	}
+}
+
 // find is acquire, but only for a room that is already there.
 func (h *hub) find(lobby *lobbies.Lobby) (*room, bool) {
 	h.mu.Lock()
@@ -85,7 +101,12 @@ func (h *hub) acquire(lobby *lobbies.Lobby) *room {
 	defer h.mu.Unlock()
 	r, ok := h.rooms[lobby]
 	if !ok {
-		r = &room{lobby: lobby, conns: make(map[int]*wsConn)}
+		r = &room{
+			lobby:  lobby,
+			clock:  h.clock,
+			conns:  make(map[int]*wsConn),
+			limits: make(map[int]*arrangeLimit),
+		}
 		h.rooms[lobby] = r
 	}
 	r.refs++
@@ -124,6 +145,9 @@ func (r *room) join(p lobbies.Player, c *wsConn) (int, error) {
 		}
 	}()
 	r.broadcast()
+	if a, ok := r.lobby.Arranging(); ok && a.Seat != seat {
+		c.enqueue(encode(a))
+	}
 	told = true
 	return seat, nil
 }

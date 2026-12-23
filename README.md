@@ -28,6 +28,7 @@ The answer is `{"ok":true}`. [The API guide](docs/API.md) goes on from here with
 ## Features
 - **Whole games over a WebSocket.** The server deals, checks every play against the [rules](docs/RULES.md) and scores the game. After every change, each player gets the new state with their own rack only.
 - **Lobbies** with a code of 6 characters, 4 seats, a host, and a rematch with the same seats.
+- **Live moves.** The others watch the table while a player arranges it, before the turn ends. Bots place their melds one at a time.
 - **Bots** for the free seats, so one person can have a full game.
 - **Turn times** of 30, 60 or 120 seconds, or none. When the time is over, the server draws for the player.
 - **Hints** can be switched off for a whole lobby when it is created. The client works them out, the server only passes the choice on.
@@ -64,19 +65,22 @@ Everything has a default. The server starts with the defaults, then reads `confi
 | `RQ_LISTEN_PORT` | Port to listen on, 1 to 65535 | `3000` |
 | `RQ_ALLOWED_ORIGINS` | Web pages that may use the API and the WebSocket, separated by commas, such as `https://play.example.com`. No wildcards | `http://localhost:4200` |
 | `RQ_TRUST_PROXY` | `1` if the server runs behind a proxy, else `0`: see below | `0` |
+| `RQ_BOT_STEP_PAUSE_MS` | Pause after each meld that a bot places, in milliseconds, 0 to 2500. With `0` it plays all of them at once. All pauses of a turn together are at most 2.5 seconds | `400` |
 | `RQ_REDIS_ADDR` | Redis address, such as `localhost:6379` | empty (data in memory, lost on restart) |
 | `RQ_REDIS_PASSWORD` | Redis password | empty |
 | `RQ_REDIS_DB` | Redis database number | `0` |
 
 **Set `RQ_TRUST_PROXY=1` only behind a proxy that sets `X-Forwarded-For` and `X-Forwarded-Proto` itself**, and that is the only way to reach the server. Without such a proxy, clients can fake their address and get around the limits. Behind a proxy without the setting, all clients count as one and share the limits.
 
-The config file is optional. The server takes the one next to the binary, or else the one in the working directory. The Docker image has none. It can hold these three settings, all others come from the environment only:
+The config file is optional. The server takes the one next to the binary, or else the one in the working directory. The Docker image has none. It can hold these four settings, all others come from the environment only:
 
 ```yaml
 http_config:
   listen_host: ""
   listen_port: 3000
   allowed_origins: ["http://localhost:4200"]
+bot_config:
+  step_pause_ms: 400
 ```
 
 If a value is not valid, or `RQ_REDIS_ADDR` is set and Redis can't be reached, the server doesn't start.
@@ -95,6 +99,7 @@ Over a limit, the server answers `429` with the code `rate_limited`. The rate li
 | Opening a WebSocket | 30 per minute |
 | All other requests together | 300 per minute |
 | Messages on one WebSocket | 20 per second, then it is closed |
+| Tables passed on while a player arranges | 5 per second and player. No error: the extra ones are dropped, and the newest one is sent when there is room |
 | Open lobbies | 5 per player who created them, 5,000 in total |
 
 [Operations](docs/OPERATIONS.md#limits) has the sizes and timeouts too, and how to change them.

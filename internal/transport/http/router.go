@@ -29,7 +29,8 @@ type Deps struct {
 	Logger *slog.Logger
 	// Now is the time for the rate limits and the durations in the log.
 	Now func() time.Time
-	// Clock runs the timeout of a new socket that doesn't say hello.
+	// Clock runs the timeout of a new socket that doesn't say hello, and the limit
+	// for passing on what a player arranges.
 	Clock clock.Clock
 
 	// AllowedOrigins are the web pages that may use the API.
@@ -51,12 +52,13 @@ type Router struct {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.handler.ServeHTTP(w, r) }
 
 // NewRouter returns the handler for all routes. From then on, the lobbies report
-// the changes of their timers to its WebSockets.
+// the changes of their timers and the steps of their bots to its WebSockets.
 func NewRouter(deps Deps) *Router {
 	mux := http.NewServeMux()
 	allowed := newOrigins(deps.AllowedOrigins)
 	ws := newWSHandler(deps, allowed)
 	deps.Lobbies.SetNotify(ws.hub.changed)
+	deps.Lobbies.SetNotifyArranging(ws.hub.arranged)
 
 	mux.HandleFunc("GET /api/health", health)
 	mux.HandleFunc(routeCreatePlayer, createPlayer(deps.Players, deps.Logger))

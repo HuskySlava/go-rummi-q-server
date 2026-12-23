@@ -11,7 +11,7 @@ import (
 
 const (
 	protocolPath = "../../docs/PROTOCOL.md"
-	minExamples  = 20
+	minExamples  = 22
 )
 
 // The whole line must match: the introduction of the protocol mentions the

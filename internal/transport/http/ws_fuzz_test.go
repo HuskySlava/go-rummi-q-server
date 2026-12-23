@@ -15,7 +15,7 @@ import (
 // protocolTypes are the client messages in docs/PROTOCOL.md. It repeats the
 // types on purpose, so that a new constant alone doesn't pass.
 var protocolTypes = []string{
-	"hello", "ready", "add_bot", "remove_bot", "start", "play", "draw", "rematch", "leave", "ping",
+	"hello", "ready", "add_bot", "remove_bot", "start", "play", "draw", "arrange", "rematch", "leave", "ping",
 }
 
 func FuzzClientMessage(f *testing.F) {
@@ -50,7 +50,7 @@ func checkFuzzMessage(t *testing.T, data []byte) {
 	}
 	// The handlers use these without a check.
 	if (m.Type == "ready" && m.Ready == nil) || (m.Type == "remove_bot" && m.Seat == nil) ||
-		(m.Type == "play" && m.Table == nil) {
+		((m.Type == "play" || m.Type == "arrange") && m.Table == nil) {
 		t.Errorf("accepted %q without its field", m.Type)
 	}
 }

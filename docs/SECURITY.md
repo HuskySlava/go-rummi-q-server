@@ -14,7 +14,7 @@ What the Rummi Q server protects against, what it doesn't, and how to report a p
 - any message before a valid `hello`.
 
 **Leaks.**
-- A rack is sent only to its owner. Others see how many tiles it has.
+- A rack is sent only to its owner. Others see how many tiles it has, unless the lobby was created with `"tile_counts": false`: then the server doesn't send them the number until the game is finished. They can still count what everyone sees: the tiles put on the table, the draws and the size of the pool.
 - While a player arranges the table, the others see which tiles that player puts on it and takes back. That is meant: it is what they would see at a real table. Nothing else of a rack is ever sent.
 - The token is sent once, in the answer to `POST /api/players`. The server stores only its SHA-256 hash, and neither of them is in another answer or in the log.
 - `GET /api/lobbies/{code}` shows no names and no player ids.

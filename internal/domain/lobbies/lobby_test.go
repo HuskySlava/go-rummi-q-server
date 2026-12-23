@@ -51,7 +51,7 @@ func player(i int) Player {
 // newLobby returns a lobby with humans in its first seats.
 func newLobby(t *testing.T, m *Manager, turnSeconds, humans int) *Lobby {
 	t.Helper()
-	l, err := m.Create(player(0).ID, turnSeconds, true)
+	l, err := m.Create(player(0).ID, turnSeconds, true, true)
 	if err != nil {
 		t.Fatalf("create lobby: %v", err)
 	}
@@ -348,8 +348,10 @@ func TestStart(t *testing.T) {
 				t.Errorf("no game was dealt: %+v", view)
 			}
 			for _, s := range view.Seats {
-				if s.Tiles != 14 {
-					t.Errorf("seat %d has %d tiles, want 14", s.Seat, s.Tiles)
+				if s.Tiles == nil {
+					t.Errorf("seat %d has no tile count", s.Seat)
+				} else if *s.Tiles != 14 {
+					t.Errorf("seat %d has %d tiles, want 14", s.Seat, *s.Tiles)
 				}
 			}
 		})

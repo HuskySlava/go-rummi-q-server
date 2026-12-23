@@ -42,7 +42,7 @@ curl -X POST http://localhost:3000/api/lobbies -H "Authorization: Bearer $ADA" \
 {"code":"RE5TSM"}
 ```
 
-With `0`, nobody runs out of time while typing. `30`, `60` and `120` are the other choices, and `{}` means 60. `"hints": false` switches hints off for everyone in the lobby; the default is `true`. Nobody has a seat yet:
+With `0`, nobody runs out of time while typing. `30`, `60` and `120` are the other choices, and `{}` means 60. `"hints": false` switches hints off for everyone in the lobby; the default is `true`. `"tile_counts": false` hides during a game how many tiles the others hold; the default is `true` here too. Nobody has a seat yet:
 
 ```sh
 curl http://localhost:3000/api/lobbies/RE5TSM
@@ -73,7 +73,7 @@ Ada first, because the first player is the host:
 The answer is the state of the lobby, as Ada sees it:
 
 ```json
-{"type":"state","version":2,"lobby":{"code":"RE5TSM","status":"waiting","host_seat":0,"turn_seconds":0,"hints":true},"you":{"seat":0,"rack":[],"melded":false},"seats":[{"seat":0,"name":"Ada","bot":false,"ready":false,"connected":true,"tiles":0,"melded":false}],"game":null,"result":null}
+{"type":"state","version":2,"lobby":{"code":"RE5TSM","status":"waiting","host_seat":0,"turn_seconds":0,"hints":true,"tile_counts":true},"you":{"seat":0,"rack":[],"melded":false},"seats":[{"seat":0,"name":"Ada","bot":false,"ready":false,"connected":true,"tiles":0,"melded":false}],"game":null,"result":null}
 ```
 
 Then Linus says `hello` with the other token and gets seat 1. From now on, both sockets get a new `state` after every change.
@@ -96,10 +96,12 @@ Then Ada, the host:
 Each player gets 14 tiles, and sees only their own. This is what Linus gets:
 
 ```json
-{"type":"state","version":6,"lobby":{"code":"RE5TSM","status":"playing","host_seat":0,"turn_seconds":0,"hints":true},"you":{"seat":1,"rack":["b12a","p10b","p05a","r11b","k12a","r07a","b01a","r08b","k13b","r11a","p01a","b02a","b02b","p09b"],"melded":false},"seats":[{"seat":0,"name":"Ada","bot":false,"ready":true,"connected":true,"tiles":14,"melded":false},{"seat":1,"name":"Linus","bot":false,"ready":true,"connected":true,"tiles":14,"melded":false}],"game":{"table":[],"pool":78,"turn_seat":1,"turn_ends_at":null,"last":null},"result":null}
+{"type":"state","version":6,"lobby":{"code":"RE5TSM","status":"playing","host_seat":0,"turn_seconds":0,"hints":true,"tile_counts":true},"you":{"seat":1,"rack":["b12a","p10b","p05a","r11b","k12a","r07a","b01a","r08b","k13b","r11a","p01a","b02a","b02b","p09b"],"melded":false},"seats":[{"seat":0,"name":"Ada","bot":false,"ready":true,"connected":true,"tiles":14,"melded":false},{"seat":1,"name":"Linus","bot":false,"ready":true,"connected":true,"tiles":14,"melded":false}],"game":{"table":[],"pool":78,"turn_seat":1,"turn_ends_at":null,"last":null},"result":null}
 ```
 
 `turn_seat` says who is next. A random seat starts. With a turn time, `turn_ends_at` is when the turn ends by itself, such as `"2030-01-01T12:01:00Z"`.
+
+In a lobby with `"tile_counts": false`, Linus would get `"tiles":null` for Ada's seat, and the number only for their own. When the game is finished, every seat has its number again.
 
 ## 5. Take turns
 **The tiles are random, so the ids below won't work in your game.** Take them from the `rack` in your own last `state`.
@@ -183,7 +185,7 @@ All errors have the shape `{"error":{"code":"...","message":"..."}}`. On a WebSo
 | | The body is over 4 KB, not UTF-8, or not JSON with the right types. An empty body is no JSON: send `{}` |
 | | The name is empty, over 20 characters, or has control characters |
 | | `turn_seconds` is not 0, 30, 60 or 120 |
-| | `hints` is not `true` or `false` |
+| | `hints` or `tile_counts` is not `true` or `false` |
 | | `/ws` was called without a WebSocket upgrade |
 | | `/ws` was called from a web page whose origin is not allowed: see [Operations](OPERATIONS.md#allowed-origins) |
 | 401 `unauthorized` | The token is missing, malformed or unknown. The answer doesn't say which |

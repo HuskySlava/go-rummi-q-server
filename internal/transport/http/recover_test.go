@@ -129,7 +129,7 @@ func TestWriterPanicClosesTheSocket(t *testing.T) {
 }
 
 func TestPanicDuringAJoinLeavesNothingBehind(t *testing.T) {
-	lobby, err := newTestLobbies().Create("p_1", 0, true)
+	lobby, err := newTestLobbies().Create("p_1", 0, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

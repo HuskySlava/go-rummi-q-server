@@ -80,7 +80,7 @@ func isDone(c *wsConn) bool {
 }
 
 func TestSlowClientIsDisconnected(t *testing.T) {
-	lobby, err := newTestLobbies().Create("p_1", 0, true)
+	lobby, err := newTestLobbies().Create("p_1", 0, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestSlowClientIsDisconnected(t *testing.T) {
 }
 
 func TestStaleConnectionCannotAct(t *testing.T) {
-	lobby, err := newTestLobbies().Create("p_1", 0, true)
+	lobby, err := newTestLobbies().Create("p_1", 0, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func newTrackedServer(t *testing.T) (*wsServer, *wsHandler) {
 	manager, clock := newTimedLobbies()
 	deps := testDeps(manager)
 	deps.Now = quickClock()
-	lobby, err := manager.Create("p_host", 60, true)
+	lobby, err := manager.Create("p_host", 60, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestIdleLobbyLeavesNothingBehind(t *testing.T) {
 
 func TestClosedLobbyClosesItsConnections(t *testing.T) {
 	manager := newTestLobbies()
-	lobby, err := manager.Create("p_1", 0, true)
+	lobby, err := manager.Create("p_1", 0, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

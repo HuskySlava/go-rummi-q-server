@@ -152,7 +152,7 @@ func TestRematch(t *testing.T) {
 		t.Fatalf("%d seats, want %d", len(after.Seats), len(before.Seats))
 	}
 	for i, s := range after.Seats {
-		if s.Seat != before.Seats[i].Seat || s.Name != before.Seats[i].Name || s.Tiles != 14 || s.Melded {
+		if s.Seat != before.Seats[i].Seat || s.Name != before.Seats[i].Name || s.Tiles == nil || *s.Tiles != 14 || s.Melded {
 			t.Errorf("seat = %+v, was %+v", s, before.Seats[i])
 		}
 	}
@@ -230,6 +230,7 @@ func TestViewSharesNoMemory(t *testing.T) {
 		view := l.View(0)
 		view.You.Rack[0] = "changed"
 		view.Seats[0].Name = "changed"
+		*view.Seats[0].Tiles = 99
 		*view.Game.TurnEndsAt = time.Time{}
 	})
 }

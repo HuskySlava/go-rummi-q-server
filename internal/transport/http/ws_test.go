@@ -250,7 +250,7 @@ func TestWSHints(t *testing.T) {
 		t.Run(fmt.Sprint(hints), func(t *testing.T) {
 			var manager *lobbies.Manager
 			s := newWSServer(t, func(d *Deps) { manager = d.Lobbies })
-			lobby, err := manager.Create("p_host", 60, hints)
+			lobby, err := manager.Create("p_host", 60, hints, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,6 +279,55 @@ func TestWSHints(t *testing.T) {
 			check([]lobbies.State{clients[0].state()})
 			clients[1] = s.hello(token)
 			check(readStates(clients))
+		})
+	}
+}
+
+func TestWSTileCounts(t *testing.T) {
+	for _, tileCounts := range []bool{true, false} {
+		t.Run(fmt.Sprint(tileCounts), func(t *testing.T) {
+			var manager *lobbies.Manager
+			s := newWSServer(t, func(d *Deps) { manager = d.Lobbies })
+			lobby, err := manager.Create("p_host", 60, true, tileCounts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.lobby = lobby
+			// Nobody moves, so everyone has as many tiles as the receiver.
+			check := func(states []lobbies.State, status lobbies.Status) {
+				t.Helper()
+				for _, state := range states {
+					if state.Lobby.Status != status || state.Lobby.TileCounts != tileCounts {
+						t.Errorf("lobby = %+v, want %s, tile counts %v", state.Lobby, status, tileCounts)
+					}
+					for _, seat := range state.Seats {
+						hidden := !tileCounts && status == lobbies.StatusPlaying && seat.Seat != state.You.Seat
+						if (seat.Tiles == nil) != hidden {
+							t.Errorf("%s: seat %d sees the count of seat %d: %v, want %v",
+								status, state.You.Seat, seat.Seat, seat.Tiles != nil, !hidden)
+						}
+						if seat.Tiles != nil && *seat.Tiles != len(state.You.Rack) {
+							t.Errorf("%s: seat %d has %d tiles, want %d", status, seat.Seat, *seat.Tiles, len(state.You.Rack))
+						}
+					}
+				}
+			}
+
+			token := s.token("Linus")
+			clients := s.join("Ada")
+			clients = append(clients, s.hello(token))
+			check(readStates(clients), lobbies.StatusWaiting)
+			for _, c := range clients {
+				c.sendText(`{"type": "ready", "ready": true}`)
+				check(readStates(clients), lobbies.StatusWaiting)
+			}
+			clients[0].sendText(`{"type": "start"}`)
+			check(readStates(clients), lobbies.StatusPlaying)
+
+			_ = clients[1].socket.Close()
+			check([]lobbies.State{clients[0].state()}, lobbies.StatusPlaying)
+			clients[1] = s.hello(token)
+			check(readStates(clients), lobbies.StatusPlaying)
 		})
 	}
 }

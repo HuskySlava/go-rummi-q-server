@@ -280,14 +280,23 @@ type securityLobby struct {
 	states  []lobbies.State // the last one of every client
 }
 
+// anyLobby is the body that creates a lobby without a turn time.
+const anyLobby = `{"turn_seconds": 0}`
+
 // newSecurityLobby seats new players in a new lobby without a turn time.
 func newSecurityLobby(t *testing.T, seed uint64, names ...string) *securityLobby {
+	t.Helper()
+	return newSecurityLobbyWith(t, seed, anyLobby, names...)
+}
+
+// newSecurityLobbyWith is newSecurityLobby with the body that creates the lobby.
+func newSecurityLobbyWith(t *testing.T, seed uint64, body string, names ...string) *securityLobby {
 	t.Helper()
 	l := &securityLobby{securityEnv: newSecurityEnv(t, seed)}
 	for i, name := range names {
 		p := l.player(name)
 		if i == 0 {
-			resp := l.request(p.address, "POST", "/api/lobbies", "Bearer "+p.token, `{"turn_seconds": 0}`)
+			resp := l.request(p.address, "POST", "/api/lobbies", "Bearer "+p.token, body)
 			l.code, _ = parseObject(t, resp.body)["code"].(string)
 			if l.code == "" {
 				t.Fatalf("lobby not created: %s", resp.body)
@@ -302,7 +311,13 @@ func newSecurityLobby(t *testing.T, seed uint64, names ...string) *securityLobby
 // newSecurityGame starts a game of two.
 func newSecurityGame(t *testing.T, seed uint64) *securityLobby {
 	t.Helper()
-	l := newSecurityLobby(t, seed, "Ada", "Linus")
+	return newSecurityGameWith(t, seed, anyLobby)
+}
+
+// newSecurityGameWith is newSecurityGame with the body that creates the lobby.
+func newSecurityGameWith(t *testing.T, seed uint64, body string) *securityLobby {
+	t.Helper()
+	l := newSecurityLobbyWith(t, seed, body, "Ada", "Linus")
 	l.act(0, jsonReady)
 	l.act(1, jsonReady)
 	l.act(0, jsonStart)
@@ -406,7 +421,10 @@ func (l *securityLobby) checkDraw() {
 		want := old[i]
 		want.Version++
 		want.Seats = slices.Clone(want.Seats)
-		want.Seats[turn].Tiles++
+		if old := want.Seats[turn].Tiles; old != nil { // else hidden, and it stays so
+			n := *old + 1 // a new int, because the clone shares the old one
+			want.Seats[turn].Tiles = &n
+		}
 		g := *want.Game
 		g.Pool--
 		g.TurnSeat = 1 - turn

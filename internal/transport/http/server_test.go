@@ -46,7 +46,7 @@ func startServe(t *testing.T, grace time.Duration, configure ...func(*Deps)) *se
 	for _, f := range configure {
 		f(&deps)
 	}
-	lobby, err := manager.Create("p_host", 60, true)
+	lobby, err := manager.Create("p_host", 60, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -144,6 +144,54 @@ func TestCreateLobbyHints(t *testing.T) {
 	}
 }
 
+func TestCreateLobbyTileCounts(t *testing.T) {
+	tests := []struct {
+		body       string
+		ok         bool
+		tileCounts bool
+		hints      bool
+	}{
+		{`{"tile_counts": true}`, true, true, true},
+		{`{"tile_counts": false}`, true, false, true},
+		{`{}`, true, true, true},
+		{`{"hints": false}`, true, true, false},
+		{`{"hints": false, "tile_counts": true}`, true, true, false},
+		{`{"hints": true, "tile_counts": false}`, true, false, true},
+		{`{"hints": false, "tile_counts": false}`, true, false, false},
+		{body: `{"tile_counts": "true"}`},
+		{body: `{"tile_counts": 1}`},
+		{body: `{"tile_counts": null}`},
+		{body: `{"tile_counts": []}`},
+		{body: `{"tile_counts": {}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.body, func(t *testing.T) {
+			manager := newTestLobbies() // a new one, because of the limit per player
+			h, token := newLobbyRouter(t, manager)
+			w := postLobby(h, token, tt.body)
+			if !tt.ok {
+				checkError(t, w, http.StatusBadRequest, codeBadRequest)
+				inner, _ := parseObject(t, w.Body.String())["error"].(map[string]any)
+				if got := inner["message"]; got != "Tile counts must be true or false." {
+					t.Errorf("message = %q", got)
+				}
+				return
+			}
+			if w.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201, body %s", w.Code, w.Body)
+			}
+			code, _ := parseObject(t, w.Body.String())["code"].(string)
+			lobby, ok := manager.Get(code)
+			if !ok {
+				t.Fatalf("no lobby with the code %q", code)
+			}
+			if got := lobby.View(0).Lobby; got.TileCounts != tt.tileCounts || got.Hints != tt.hints {
+				t.Errorf("tile counts %v, hints %v; want %v, %v", got.TileCounts, got.Hints, tt.tileCounts, tt.hints)
+			}
+		})
+	}
+}
+
 func TestCreateLobbyUnauthorized(t *testing.T) {
 	h, _ := newLobbyRouter(t, newTestLobbies())
 	checkError(t, postLobby(h, "", `{}`), http.StatusUnauthorized, codeUnauthorized)
@@ -187,7 +235,7 @@ func TestTooManyLobbies(t *testing.T) {
 func TestLobbyInfo(t *testing.T) {
 	manager := newTestLobbies()
 	h, _ := newLobbyRouter(t, manager)
-	lobby, err := manager.Create("p_1", 60, true)
+	lobby, err := manager.Create("p_1", 60, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

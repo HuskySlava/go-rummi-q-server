@@ -57,6 +57,7 @@ type Lobby struct {
 	creator     string // a player id, for the limit per player
 	turnSeconds int
 	hints       bool // only passed on to the clients, which work the hints out
+	tileCounts  bool // if false, View hides the tile counts of the others during a game
 	logger      *slog.Logger
 	clock       clock.Clock
 	readRandom  func([]byte) error

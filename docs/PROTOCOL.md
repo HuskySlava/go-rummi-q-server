@@ -33,7 +33,7 @@ Creates a player. `name`: 1 to 20 characters after trimming, no control characte
 Needs the token. 200: `{"player_id": "...", "name": "..."}`. The token is never returned again.
 
 ### `POST /api/lobbies`
-Needs the token. Body: `{"turn_seconds": 60}`; allowed 0 (no timer), 30, 60, 120; default 60. 201:
+Needs the token. Body: `{"turn_seconds": 60, "hints": true}`; `turn_seconds` allowed 0 (no timer), 30, 60, 120; default 60; `hints` is true or false; default true. 201:
 
 <!-- example: lobby_created -->
 ```json
@@ -138,7 +138,7 @@ After `hello`, and after every change, the server sends each connected player a 
 {
   "type": "state",
   "version": 3,
-  "lobby": {"code": "K7QM2P", "status": "waiting", "host_seat": 0, "turn_seconds": 60},
+  "lobby": {"code": "K7QM2P", "status": "waiting", "host_seat": 0, "turn_seconds": 60, "hints": true},
   "you": {"seat": 1, "rack": [], "melded": false},
   "seats": [
     {"seat": 0, "name": "Ada", "bot": false, "ready": true, "connected": true, "tiles": 0, "melded": false},
@@ -155,7 +155,7 @@ After `hello`, and after every change, the server sends each connected player a 
 {
   "type": "state",
   "version": 41,
-  "lobby": {"code": "K7QM2P", "status": "playing", "host_seat": 0, "turn_seconds": 60},
+  "lobby": {"code": "K7QM2P", "status": "playing", "host_seat": 0, "turn_seconds": 60, "hints": true},
   "you": {"seat": 1, "rack": ["r01a", "r02b", "b05a", "k13a", "p09b", "j2"], "melded": true},
   "seats": [
     {"seat": 0, "name": "Ada", "bot": false, "ready": true, "connected": true, "tiles": 9, "melded": true},
@@ -178,7 +178,7 @@ After `hello`, and after every change, the server sends each connected player a 
 {
   "type": "state",
   "version": 97,
-  "lobby": {"code": "K7QM2P", "status": "finished", "host_seat": 0, "turn_seconds": 60},
+  "lobby": {"code": "K7QM2P", "status": "finished", "host_seat": 0, "turn_seconds": 60, "hints": true},
   "you": {"seat": 1, "rack": [], "melded": true},
   "seats": [
     {"seat": 0, "name": "Ada", "bot": false, "ready": true, "connected": true, "tiles": 3, "melded": true},
@@ -223,4 +223,5 @@ Notes on `state`:
 - The server closes a socket that sends nothing for 60 seconds. The client sends `ping` every 20 seconds and gets `pong`.
 - A message over 16 KB closes the socket.
 - A disconnected player keeps their seat. While `waiting`, the seat is freed after 30 seconds. During a game their turns time out: with `turn_seconds` 0, a disconnected player gets 60 seconds.
+- `hints` is set when the lobby is created and never changes. It tells the client whether to offer hints to the players of this game. The server doesn't use it otherwise, and bots play the same either way.
 - A lobby with no connected human for 10 minutes is removed.

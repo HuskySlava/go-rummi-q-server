@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Lobbies**
+- The player who creates a lobby can switch hints off for everyone in it, with `hints` in `POST /api/lobbies`. The default is on. Every `state` message has the choice in `lobby.hints`.
+
 ## 1.0.0
 The first version.
 

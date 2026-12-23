@@ -30,6 +30,7 @@ The answer is `{"ok":true}`. [The API guide](docs/API.md) goes on from here with
 - **Lobbies** with a code of 6 characters, 4 seats, a host, and a rematch with the same seats.
 - **Bots** for the free seats, so one person can have a full game.
 - **Turn times** of 30, 60 or 120 seconds, or none. When the time is over, the server draws for the player.
+- **Hints** can be switched off for a whole lobby when it is created. The client works them out, the server only passes the choice on.
 - **Reconnects.** A player who comes back gets their seat and rack back.
 - **Players without accounts.** A name is enough, and a secret token proves who they are.
 - **A leaderboard** of the 50 best players of all finished games.

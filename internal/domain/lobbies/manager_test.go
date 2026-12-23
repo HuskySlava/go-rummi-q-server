@@ -3,6 +3,7 @@ package lobbies
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -15,7 +16,7 @@ func TestCreateAndGet(t *testing.T) {
 	m, _ := newTestManager()
 	seen := make(map[string]bool)
 	for _, turnSeconds := range []int{0, 30, 60, 120} {
-		l, err := m.Create("p_0", turnSeconds)
+		l, err := m.Create("p_0", turnSeconds, true)
 		if err != nil {
 			t.Fatalf("Create(%d): %v", turnSeconds, err)
 		}
@@ -45,8 +46,38 @@ func TestCreateAndGet(t *testing.T) {
 func TestCreateRefusesTurnSeconds(t *testing.T) {
 	m, _ := newTestManager()
 	for _, turnSeconds := range []int{-1, 1, 45, 90, 121} {
-		_, err := m.Create("p_0", turnSeconds)
+		_, err := m.Create("p_0", turnSeconds, true)
 		checkRefused(t, err, CodeBadRequest, "")
+	}
+}
+
+func TestCreateKeepsHints(t *testing.T) {
+	for _, hints := range []bool{true, false} {
+		t.Run(fmt.Sprint(hints), func(t *testing.T) {
+			m, _ := newTestManager()
+			l, err := m.Create("p_0", 0, hints)
+			must(t, err)
+			check := func(status Status) {
+				t.Helper()
+				for seat := range 2 {
+					got := l.View(seat).Lobby
+					if got.Status != status || got.Hints != hints {
+						t.Errorf("seat %d: status %s, hints %v; want %s, %v", seat, got.Status, got.Hints, status, hints)
+					}
+				}
+			}
+
+			mustJoin(t, l, 0, 0)
+			mustJoin(t, l, 1, 1)
+			check(StatusWaiting)
+			readyAll(t, l)
+			must(t, l.Start(0))
+			check(StatusPlaying)
+			playToEnd(t, l, func() {})
+			check(StatusFinished)
+			must(t, l.Rematch(0))
+			check(StatusPlaying)
+		})
 	}
 }
 
@@ -60,7 +91,7 @@ func TestCreateCodes(t *testing.T) {
 	)
 	m := newManager(newClock(), bytes.NewReader(script), ThinkTime{})
 	for _, want := range []string{"ABCDEF", "9A9ABC"} {
-		l, err := m.Create("p_0", 0)
+		l, err := m.Create("p_0", 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +101,7 @@ func TestCreateCodes(t *testing.T) {
 	}
 
 	// The script is over.
-	_, err := m.Create("p_0", 0)
+	_, err := m.Create("p_0", 0, true)
 	checkRefused(t, err, CodeInternal, "")
 	if !errors.Is(err, io.EOF) {
 		t.Errorf("error %v does not wrap the cause", err)
@@ -86,16 +117,16 @@ func (zeroReader) Read(p []byte) (int, error) {
 
 func TestCreateGivesUp(t *testing.T) {
 	m := newManager(newClock(), zeroReader{}, ThinkTime{})
-	if _, err := m.Create("p_0", 0); err != nil {
+	if _, err := m.Create("p_0", 0, true); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Create("p_0", 0)
+	_, err := m.Create("p_0", 0, true)
 	checkRefused(t, err, CodeInternal, "")
 }
 
 func wantTooMany(t *testing.T, m *Manager, playerID string) {
 	t.Helper()
-	if _, err := m.Create(playerID, 0); !errors.Is(err, ErrTooManyLobbies) {
+	if _, err := m.Create(playerID, 0, true); !errors.Is(err, ErrTooManyLobbies) {
 		t.Errorf("create a lobby for %s: error = %v, want ErrTooManyLobbies", playerID, err)
 	}
 }
@@ -104,7 +135,7 @@ func TestLobbiesPerPlayer(t *testing.T) {
 	m, c := newTestManager()
 	create := func(playerID string) *Lobby {
 		t.Helper()
-		l, err := m.Create(playerID, 0)
+		l, err := m.Create(playerID, 0, true)
 		must(t, err)
 		return l
 	}
@@ -140,7 +171,7 @@ func TestLobbiesPerPlayerInParallel(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			if _, err := m.Create("p_0", 0); err == nil {
+			if _, err := m.Create("p_0", 0, true); err == nil {
 				created.Add(1)
 			}
 		})
@@ -155,7 +186,7 @@ func TestLobbiesInTotal(t *testing.T) {
 	m, _ := newTestManager()
 	var last *Lobby
 	for i := range 5000 {
-		l, err := m.Create(player(i/5).ID, 0)
+		l, err := m.Create(player(i/5).ID, 0, true)
 		if err != nil {
 			t.Fatalf("lobby %d: %v", i+1, err)
 		}
@@ -163,7 +194,7 @@ func TestLobbiesInTotal(t *testing.T) {
 	}
 	wantTooMany(t, m, "p_new")
 	m.Remove(last.Code())
-	if _, err := m.Create("p_new", 0); err != nil {
+	if _, err := m.Create("p_new", 0, true); err != nil {
 		t.Errorf("create after a removal: %v", err)
 	}
 	wantTooMany(t, m, "p_new")
@@ -232,7 +263,7 @@ func TestConcurrentUse(t *testing.T) {
 		wg.Go(func() {
 			// Lobbies that close themselves while others are created.
 			for range 20 {
-				other, err := m.Create(player(i).ID, 0)
+				other, err := m.Create(player(i).ID, 0, true)
 				if err != nil {
 					t.Errorf("create: %v", err)
 					return

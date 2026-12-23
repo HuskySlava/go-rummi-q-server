@@ -56,6 +56,7 @@ type Lobby struct {
 	code        string
 	creator     string // a player id, for the limit per player
 	turnSeconds int
+	hints       bool // only passed on to the clients, which work the hints out
 	logger      *slog.Logger
 	clock       clock.Clock
 	readRandom  func([]byte) error

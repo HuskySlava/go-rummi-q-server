@@ -43,7 +43,7 @@ func newWSServer(t *testing.T, configure ...func(*Deps)) *wsServer {
 	for _, f := range configure {
 		f(&deps)
 	}
-	lobby, err := deps.Lobbies.Create("p_host", 60)
+	lobby, err := deps.Lobbies.Create("p_host", 60, true)
 	if err != nil {
 		t.Fatalf("create lobby: %v", err)
 	}

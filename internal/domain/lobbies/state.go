@@ -24,6 +24,7 @@ type LobbyState struct {
 	Status      Status `json:"status"`
 	HostSeat    int    `json:"host_seat"`
 	TurnSeconds int    `json:"turn_seconds"`
+	Hints       bool   `json:"hints"`
 }
 
 // YouState is what only the receiver of the message may see.
@@ -87,6 +88,7 @@ func (l *Lobby) View(seat int) State {
 			Status:      l.status,
 			HostSeat:    l.host,
 			TurnSeconds: l.turnSeconds,
+			Hints:       l.hints,
 		},
 		You:   YouState{Seat: seat, Rack: []string{}},
 		Seats: make([]SeatState, 0, maxSeats),
